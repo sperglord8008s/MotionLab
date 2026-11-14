@@ -1,3 +1,23 @@
-# MotionLab
+# MotionLab 0.1 — Android research prototype
 
-Offline Android camera and video motion magnification. Initial research prototype.
+Offline local camera and video analysis. No Internet permission, telemetry, account, or Google Play Services integration. Java 17, CameraX 1.4.2, OpenCV Android 4.12.0. Android 9+; compile/target API 35. Android 16 device execution not yet verified.
+
+## Build
+Use Android Studio with SDK 35, JDK 17 and Gradle 8.9, or the GitHub Actions Android debug APK workflow. Download the MotionLab-debug artifact. Debug builds may have different signing keys on different CI runners.
+
+## Pipeline
+1. Optional conservative grid-edge luma deblock (4/8/16/32 px), before registration to preserve codec grid.
+2. Whole-frame ECC registration against a fixed anchor, only X/Y translation and rotation. Fixed crop; no local deformation. Re-anchor/reset on lost fit or crop overflow. Disable if whole-scene motion is the signal of interest.
+3. Motion-gated timestamp-adjusted temporal luma IIR denoise after registration.
+4. Laplacian pyramid, approximate Riesz quadrature using centered differences, incremental vector phase, causal bandpass, amplitude reliability weighting, optional confidence-weighted 3x3 smoothing, capped phase rotation and reconstruction. Original approximation, not an exact Riesz transform, FrAM or FastDMM.
+5. Add luma difference to registered RGB, or monochrome output.
+
+## Usage
+Tap Camera or Open video. Adjust each stage independently, tap preview to hide settings, inspect split and residual views, save PNG. Additional phase gain is not a calibrated physical displacement multiplier. Diagnostics show sampling and processing FPS and rigid fit parameters. Imported video uses nominal CFR timestamps and frame-index retrieval, not PTS-accurate sequential decoding. No MP4 output, GPU/neural acceleration, high-speed capture, arbitrary lens selection or manual hardware camera controls yet. CameraX may drop frames; temporal filtering can suppress true motion. No guarantee that reconstructed motion is physical.
+
+## Verification
+Run bash tests/run.sh for pure Java signal tests. Android compile/device tests remain outstanding until CI runs. Research references:
+- https://people.csail.mit.edu/nwadhwa/phase-video/
+- https://people.csail.mit.edu/nwadhwa/riesz-pyramid/
+- https://github.com/kaist-ami/Fast-MM
+- https://arxiv.org/abs/2609.04502

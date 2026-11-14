@@ -1,0 +1,86 @@
+package io.motionlab;
+
+import org.opencv.core.*;
+import org.opencv.imgproc.Imgproc;
+import org.opencv.video.Video;
+import org.opencv.android.Utils;
+import android.graphics.Bitmap;
+import java.util.*;
+
+final class Engine {
+    static final class Config {
+        volatile boolean stab=true, denoise=true, phase=true, reliability=true, smooth=true, mono=false;
+        volatile float gain=12, low=.4f, high=4, noise=3, dn=.25f, block=0, blockThreshold=12, phaseLimit=1.0f, crop=.10f;
+        volatile int grid=8, levels=3, view=0, generation=0;
+    }
+    static final class Result {
+        final Bitmap bitmap; final String diagnostic;
+        Result(Bitmap b,String d){bitmap=b;diagnostic=d;}
+    }
+    final Config cfg; final Signal.Temporal temporal=new Signal.Temporal();
+    Mat anchor, fit; Signal.Phase[] phases; long last=0; int generation=-1, width=0,height=0;
+    double fps=0,cc=1,dx=0,dy=0,angle=0; String status="";
+    Engine(Config c){cfg=c;}
+    void resetHistory(){temporal.reset();phases=null;}
+    void reset(){if(anchor!=null)anchor.release();if(fit!=null)fit.release();anchor=fit=null;last=0;fps=0;resetHistory();}
+    static Mat keep(ArrayList<Mat> list,Mat m){list.add(m);return m;}
+    Result process(Mat input,long ns){
+        ArrayList<Mat> mem=new ArrayList<>();
+        try {
+            int w=input.cols(),h=input.rows(); if(w<32||h<32)throw new IllegalArgumentException("Frame too small");
+            if(generation!=cfg.generation||w!=width||h!=height||(last!=0&&(ns<=last||ns-last>500_000_000L))){reset();generation=cfg.generation;width=w;height=h;}
+            double dt=last==0?1./30:(ns-last)*1e-9;last=ns;fps=fps==0?1/dt:.9*fps+.1/dt;
+            Mat gray8=keep(mem,new Mat()), gray=keep(mem,new Mat());Imgproc.cvtColor(input,gray8,Imgproc.COLOR_RGBA2GRAY);gray8.convertTo(gray,CvType.CV_32F);
+            float[] luma=new float[w*h];gray.get(0,0,luma);Signal.deblock(luma,w,h,cfg.grid,cfg.block,cfg.blockThreshold);gray.put(0,0,luma);
+            Mat aligned=gray, rgb=input; status="off";cc=1;dx=dy=angle=0;
+            if(cfg.stab){
+                Mat small=keep(mem,new Mat());double scale=Math.min(1,320.0/w);int sw=Math.max(16,(int)Math.round(w*scale)),sh=Math.max(16,(int)Math.round(h*scale));
+                Imgproc.resize(gray,small,new Size(sw,sh),0,0,Imgproc.INTER_AREA);Imgproc.GaussianBlur(small,small,new Size(5,5),0);small.convertTo(small,CvType.CV_32F,1./255);
+                if(anchor==null){anchor=small.clone();fit=Mat.eye(2,3,CvType.CV_32F);status="anchor";}
+                else {
+                    try {
+                        Mat mask=keep(mem,new Mat());cc=Video.findTransformECC(anchor,small,fit,Video.MOTION_EUCLIDEAN,new TermCriteria(TermCriteria.COUNT|TermCriteria.EPS,35,1e-5),mask,5);
+                        if(!Double.isFinite(cc)||cc<.78)throw new IllegalStateException("low correlation");status="locked";
+                    } catch(Exception ex){reanchor(small);status="re-anchor: fit lost";cc=0;}
+                }
+                float[] a=new float[6];fit.get(0,0,a);float sx=(float)w/sw,sy=(float)h/sh;
+                double theta=Math.atan2(a[3],a[0]),cs=Math.cos(theta),sn=Math.sin(theta);dx=a[2]*sx;dy=a[5]*sy;angle=Math.toDegrees(theta);
+                int mx=(int)(w*cfg.crop),my=(int)(h*cfg.crop);
+                if(!inside(cs,sn,dx,dy,w,h,mx,my)){reanchor(small);cs=1;sn=0;dx=dy=angle=0;status="re-anchor: crop limit";}
+                Mat transform=keep(mem,new Mat(2,3,CvType.CV_64F));transform.put(0,0,cs,-sn,dx,sn,cs,dy);
+                Mat fullY=keep(mem,new Mat()),fullRGB=keep(mem,new Mat());
+                Imgproc.warpAffine(gray,fullY,transform,new Size(w,h),Imgproc.INTER_LINEAR|Imgproc.WARP_INVERSE_MAP,Core.BORDER_CONSTANT,Scalar.all(0));
+                Imgproc.warpAffine(input,fullRGB,transform,new Size(w,h),Imgproc.INTER_LINEAR|Imgproc.WARP_INVERSE_MAP,Core.BORDER_CONSTANT,Scalar.all(0));
+                Rect crop=new Rect(mx,my,w-2*mx,h-2*my);Mat ySlice=keep(mem,new Mat(fullY,crop)), rgbSlice=keep(mem,new Mat(fullRGB,crop));aligned=keep(mem,ySlice.clone());rgb=keep(mem,rgbSlice.clone());
+            }
+            int aw=aligned.cols(),ah=aligned.rows();float[] clean=new float[aw*ah];aligned.get(0,0,clean);
+            if(cfg.denoise)temporal.apply(clean,cfg.dn,cfg.noise,dt);else temporal.reset();
+            Mat y=keep(mem,new Mat(ah,aw,CvType.CV_32F));y.put(0,0,clean);Mat out=y;
+            float high=Math.min(cfg.high,(float)(fps*.45)),low=cfg.low;
+            if(cfg.phase&&high>low){
+                int n=cfg.levels; ArrayList<Mat> bands=new ArrayList<>();Mat cur=y;
+                for(int j=0;j<n&&cur.cols()>=16&&cur.rows()>=16;j++){
+                    Mat down=keep(mem,new Mat()),up=keep(mem,new Mat()),band=keep(mem,new Mat());Imgproc.pyrDown(cur,down);Imgproc.pyrUp(down,up,cur.size());Core.subtract(cur,up,band);bands.add(band);cur=down;
+                }
+                if(phases==null||phases.length!=bands.size())phases=new Signal.Phase[bands.size()];
+                for(int j=0;j<bands.size();j++){Mat b=bands.get(j);if(phases[j]==null||phases[j].w!=b.cols()||phases[j].h!=b.rows())phases[j]=new Signal.Phase(b.cols(),b.rows());float[] v=new float[b.rows()*b.cols()];b.get(0,0,v);
+                    phases[j].apply(v,dt,low,high,cfg.gain,cfg.noise/(float)Math.pow(1.4,j),cfg.phaseLimit,cfg.smooth,cfg.reliability);b.put(0,0,v);}
+                for(int j=bands.size()-1;j>=0;j--){Mat up=keep(mem,new Mat()),sum=keep(mem,new Mat());Imgproc.pyrUp(cur,up,bands.get(j).size());Core.add(up,bands.get(j),sum);cur=sum;}out=cur;
+            }else phases=null;
+            int mode=cfg.view;float[] modified=new float[aw*ah];out.get(0,0,modified);
+            Mat baseGray=keep(mem,new Mat()),output=keep(mem,new Mat(ah,aw,CvType.CV_8UC4));Imgproc.cvtColor(rgb,baseGray,Imgproc.COLOR_RGBA2GRAY);
+            byte[] rgba=new byte[aw*ah*4],base=new byte[aw*ah];rgb.get(0,0,rgba);baseGray.get(0,0,base);
+            for(int i=0;i<base.length;i++){
+                int p=i*4;float orig=base[i]&255, target=mode==1?orig:mode==2?clean[i]:modified[i];
+                if(mode==3&&i%aw<aw/2)target=orig;
+                if(mode==4)target=128+modified[i]-clean[i];
+                float d=target-orig;
+                for(int c=0;c<3;c++)rgba[p+c]=(byte)Math.round(Signal.clip(cfg.mono||mode==4?target:(rgba[p+c]&255)+d,0,255));rgba[p+3]=(byte)255;
+            }
+            output.put(0,0,rgba);Bitmap bm=Bitmap.createBitmap(aw,ah,Bitmap.Config.ARGB_8888);Utils.matToBitmap(output,bm);
+            return new Result(bm,String.format(Locale.US,"%.1f fps • %d×%d • fit %s (%.2f) • x %.1f y %.1f θ %.2f°\nBand %.2f–%.2f Hz%s",fps,aw,ah,status,cc,dx,dy,angle,low,high,high<=low?" INACTIVE":high<cfg.high?" (Nyquist guard)":""));
+        }finally{for(int i=mem.size()-1;i>=0;i--)mem.get(i).release();}
+    }
+    void reanchor(Mat small){anchor.release();anchor=small.clone();fit.release();fit=Mat.eye(2,3,CvType.CV_32F);resetHistory();}
+    static boolean inside(double c,double s,double dx,double dy,int w,int h,int mx,int my){for(int x:new int[]{mx,w-1-mx})for(int y:new int[]{my,h-1-my}){double xx=c*x-s*y+dx,yy=s*x+c*y+dy;if(xx<-.01||yy<-.01||xx>w-1+.01||yy>h-1+.01)return false;}return true;}
+}
