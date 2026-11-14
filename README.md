@@ -1,4 +1,6 @@
-# MotionLab 0.1 — Android research prototype
+# MotionLab — free and open-source Android motion inspection
+
+**License:** [AGPL-3.0-only](LICENSE). Official releases are intended to remain free of charge, offline and without ads, tracking, subscriptions or paid tiers. See [project principles](PROJECT_PRINCIPLES.md) and [third-party notices](THIRD_PARTY_NOTICES.md).
 
 Offline local camera and video analysis. No Internet permission, telemetry, account, or Google Play Services integration. Java 17, CameraX 1.4.2, OpenCV Android 4.12.0. Android 9+; compile/target API 35. Android 16 device execution not yet verified.
 

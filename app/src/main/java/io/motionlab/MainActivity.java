@@ -48,7 +48,7 @@ public class MainActivity extends ComponentActivity {
         initialized=OpenCVLoader.initLocal();
         LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(0xff101318);root.setPadding(dp(10),dp(8),dp(10),dp(8));
         root.setOnApplyWindowInsetsListener((v,in)->{v.setPadding(dp(10)+in.getSystemWindowInsetLeft(),dp(8)+in.getSystemWindowInsetTop(),dp(10)+in.getSystemWindowInsetRight(),dp(8)+in.getSystemWindowInsetBottom());return in;});
-        TextView title=label("MOTIONLAB / 0.2  •  COMPUTE",18);root.addView(title);
+        TextView title=label("MOTIONLAB / 0.2.1  •  COMPUTE",18);root.addView(title);
         LinearLayout bar=new LinearLayout(this);root.addView(bar);
         button(bar,"Camera",()->{paused=false;startCamera();});button(bar,"Open video",()->pickVideo(false));
         button(bar,"Pause",()->{paused=!paused;if(!paused)cfg.generation++;diagnostics.setText(paused?"Paused":"Resuming…");});button(bar,"Reset",()->{cfg.generation++;});
@@ -62,6 +62,7 @@ public class MainActivity extends ComponentActivity {
     int sizeIndex(int n){return n==240?0:n==360?1:n==480?2:n==720?3:4;}
     void buildControls(){
         controls.removeAllViews();
+        TextView legal=label("Free & open source • AGPL-3.0-only • About / license",12);legal.setOnClickListener(v->showLicense());controls.addView(legal);
         LinearLayout row=new LinearLayout(this);controls.addView(row);
         button(row,"Flip camera",()->{front=!front;paused=false;startCamera();});button(row,"480p / 720p",()->{resolution=resolution==640?1280:640;startCamera();});button(row,"Save PNG",this::saveImage);
         LinearLayout p=new LinearLayout(this);controls.addView(p);button(p,"Presets",this::choosePreset);button(p,"Profiles",this::profileMenu);button(p,"Record / Stop",this::toggleRecording);
@@ -90,6 +91,21 @@ public class MainActivity extends ComponentActivity {
         toggle("Phase reliability weighting",cfg.reliability,b->{cfg.reliability=b;cfg.generation++;},"Attenuates phase updates and output where local signal amplitude is near the noise floor.");
         toggle("Spatial phase smoothing",cfg.smooth,b->cfg.smooth=b,"Confidence-weighted 3×3 neighborhood. Can reduce isolated phase noise or blur motion boundaries.");
         toggle("Monochrome",cfg.mono,b->cfg.mono=b,"The processing engine modifies luminance, not chromatic motion.");
+    }
+    void showLicense(){
+        new android.app.AlertDialog.Builder(this).setTitle("MotionLab — free and open source")
+            .setMessage("Official releases: free of charge, no ads, no subscriptions, no tracking.\n\nOriginal project code: GNU AGPL version 3 only.\n\nCorresponding source: https://github.com/sperglord8008s/MotionLab")
+            .setPositiveButton("View license",(d,w)->showLegalText("legal/AGPL-3.0.txt","GNU AGPL v3"))
+            .setNeutralButton("Third-party licenses",(d,w)->showLegalText("legal/THIRD_PARTY.txt","Third-party notices"))
+            .setNegativeButton("Close",null).show();
+    }
+    void showLegalText(String path,String title){
+        try(java.io.InputStream in=getAssets().open(path);java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream()){
+            byte[] b=new byte[4096];int n;while((n=in.read(b))!=-1)out.write(b,0,n);
+            TextView view=label(out.toString("UTF-8"),12);
+            ScrollView scroll=new ScrollView(this);scroll.addView(view);
+            new android.app.AlertDialog.Builder(this).setTitle(title).setView(scroll).setPositiveButton("Close",null).show();
+        }catch(Exception e){info(e.toString());}
     }
     void choosePreset(){
         new android.app.AlertDialog.Builder(this).setTitle("Application presets").setItems(Profiles.NAMES,(d,i)->{
