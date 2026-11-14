@@ -2,6 +2,16 @@ package io.motionlab;
 
 /** Pure Java, independently testable signal-processing primitives. Units: luma 0..255, radians, seconds. */
 final class Signal {
+    // Each row owns disjoint state; barriers between the update and reconstruction passes.
+    static void rows(java.util.concurrent.ForkJoinPool pool,int height,java.util.function.IntConsumer row){
+        if(pool==null||height<16){for(int y=0;y<height;y++)row.accept(y);return;}
+        pool.invoke(new RowTask(0,height,Math.max(4,height/(pool.getParallelism()*3)),row));
+    }
+    static final class RowTask extends java.util.concurrent.RecursiveAction {
+        final int a,b,chunk;final java.util.function.IntConsumer task;
+        RowTask(int a,int b,int chunk,java.util.function.IntConsumer task){this.a=a;this.b=b;this.chunk=chunk;this.task=task;}
+        protected void compute(){if(b-a<=chunk){for(int y=a;y<b;y++)task.accept(y);}else{int m=(a+b)/2;invokeAll(new RowTask(a,m,chunk,task),new RowTask(m,b,chunk,task));}}
+    }
     static float clip(float v,float lo,float hi){return Math.max(lo,Math.min(hi,v));}
     /** Effective sample clock: never infer 30 Hz after a history reset. */
     static final class FrameClock {
@@ -51,8 +61,11 @@ final class Signal {
         boolean ready=false;
         Phase(int w,int h){this.w=w;this.h=h;n=w*h;prev=new float[n];px=new float[n];py=new float[n];fx=new float[n];fy=new float[n];sx=new float[n];sy=new float[n];bx=new float[n];by=new float[n];weight=new float[n];}
         void apply(float[] b,double dt,float low,float high,float gain,float noise,float maxPhase,boolean smooth,boolean reliability){
+            apply(b,dt,low,high,gain,noise,maxPhase,smooth,reliability,null);
+        }
+        void apply(float[] b,double dt,float low,float high,float gain,float noise,float maxPhase,boolean smooth,boolean reliability,java.util.concurrent.ForkJoinPool pool){
             float df=(float)Math.exp(-2*Math.PI*high*dt), ds=(float)Math.exp(-2*Math.PI*low*dt);
-            for(int y=0;y<h;y++)for(int x=0;x<w;x++){
+            rows(pool,h,y->{for(int x=0;x<w;x++){
                 int i=y*w+x;
                 // Negative centered derivative approximates the two Riesz quadrature components.
                 float qx=(b[y*w+Math.max(0,x-1)]-b[y*w+Math.min(w-1,x+1)])*.5f;
@@ -73,9 +86,9 @@ final class Signal {
                     weight[i]=conf;
                 }
                 prev[i]=c;px[i]=qx;py[i]=qy;
-            }
+            }});
             if(!ready){ready=true;return;}
-            for(int y=0;y<h;y++)for(int x=0;x<w;x++){
+            rows(pool,h,y->{for(int x=0;x<w;x++){
                 int i=y*w+x;float dx=bx[i],dy=by[i];
                 if(smooth){float tx=0,ty=0,tw=0;
                     for(int yy=Math.max(0,y-1);yy<=Math.min(h-1,y+1);yy++)for(int xx=Math.max(0,x-1);xx<=Math.min(w-1,x+1);xx++){
@@ -92,7 +105,7 @@ final class Signal {
                 if(theta<1e-7f)continue;
                 float t=Math.min(theta,maxPhase);
                 b[i]=(float)(c*Math.cos(t)-(qx*ax+qy*ay)/theta*Math.sin(t));
-            }
+            }});
         }
     }
 }

@@ -11,7 +11,7 @@ final class Engine {
     static final class Config {
         volatile boolean stab=true, denoise=true, phase=true, reliability=true, smooth=true, mono=false;
         volatile float gain=12, low=.4f, high=4, noise=3, dn=.25f, block=0, blockThreshold=12, phaseLimit=1.0f, crop=.10f;
-        volatile int grid=8, levels=3, view=0, generation=0;
+        volatile int grid=8, levels=3, view=0, generation=0, threads=Math.max(1,Math.min(8,Runtime.getRuntime().availableProcessors())), backend=0, registrationSize=240, registrationIterations=18;
     }
     static final class Result {
         final Bitmap bitmap; final String diagnostic;
@@ -20,13 +20,34 @@ final class Engine {
     final Config cfg; final Signal.Temporal temporal=new Signal.Temporal();
     Mat anchor, fit; Signal.Phase[] phases; final Signal.FrameClock clock=new Signal.FrameClock(); int generation=-1, width=0,height=0, historyFrames=0, resets=0;
     double fps=0,cc=1,dx=0,dy=0,angle=0; String status="", resetReason="startup";
+    GpuPhase gpu; boolean gpuFailed=false; String gpuFailure="", backendName="CPU";
+    int appliedBackend=-1, appliedThreads=-1;
+    java.util.concurrent.ForkJoinPool pool;
     Engine(Config c){cfg=c;}
-    void resetHistory(){temporal.reset();phases=null;historyFrames=0;resets++;}
+    void setupCompute(){
+        int n=Math.max(1,Math.min(16,cfg.threads));
+        if(n!=appliedThreads){if(pool!=null)pool.shutdown();pool=n>1?new java.util.concurrent.ForkJoinPool(n):null;Core.setNumThreads(n);appliedThreads=n;}
+        if(cfg.backend!=appliedBackend){if(gpu!=null){gpu.close();gpu=null;}gpuFailed=false;gpuFailure="";appliedBackend=cfg.backend;resetHistory();}
+        if(cfg.backend==0&&gpu==null&&!gpuFailed){
+            try{gpu=new GpuPhase();String r=gpu.renderer.toLowerCase(Locale.US);if(r.contains("swiftshader")||r.contains("llvmpipe")||r.contains("software"))throw new IllegalStateException("software renderer");}
+            catch(RuntimeException|LinkageError ex){disableGpu(ex);}
+        }
+        backendName=gpu!=null?"GLES compute ("+gpu.renderer+")":"CPU ×"+appliedThreads+(gpuFailed?" [GPU fallback]":"");
+    }
+    void disableGpu(Throwable ex){
+        gpuFailed=true;gpuFailure=ex.getMessage()==null?ex.getClass().getSimpleName():ex.getMessage();android.util.Log.w("MotionLab","GPU fallback",ex);
+        if(gpu!=null){try{gpu.close();}catch(RuntimeException ignored){}gpu=null;}
+        resetHistory();backendName="CPU ×"+appliedThreads+" [GPU fallback]";
+    }
+    void close(){reset();if(gpu!=null){gpu.close();gpu=null;}if(pool!=null){pool.shutdown();pool=null;}}
+    void resetHistory(){temporal.reset();phases=null;if(gpu!=null)gpu.clear();historyFrames=0;resets++;}
     void reset(){if(anchor!=null)anchor.release();if(fit!=null)fit.release();anchor=fit=null;clock.reset();fps=0;resetHistory();}
     static Mat keep(ArrayList<Mat> list,Mat m){list.add(m);return m;}
     Result process(Mat input,long ns){
         ArrayList<Mat> mem=new ArrayList<>();
+        long started=System.nanoTime(), t0=started, tReg=0,tPhase=0;
         try {
+            setupCompute();
             int w=input.cols(),h=input.rows(); if(w<32||h<32)throw new IllegalArgumentException("Frame too small");
             int gen=cfg.generation;
             boolean geometry=w!=width||h!=height, gap=clock.discontinuity(ns);
@@ -37,14 +58,15 @@ final class Engine {
             double dt=clock.tick(ns);fps=clock.rate();
             Mat gray8=keep(mem,new Mat()), gray=keep(mem,new Mat());Imgproc.cvtColor(input,gray8,Imgproc.COLOR_RGBA2GRAY);gray8.convertTo(gray,CvType.CV_32F);
             float[] luma=new float[w*h];gray.get(0,0,luma);Signal.deblock(luma,w,h,cfg.grid,cfg.block,cfg.blockThreshold);gray.put(0,0,luma);
+            t0=System.nanoTime();
             Mat aligned=gray, rgb=input; status="off";cc=1;dx=dy=angle=0;
             if(cfg.stab){
-                Mat small=keep(mem,new Mat());double scale=Math.min(1,320.0/w);int sw=Math.max(16,(int)Math.round(w*scale)),sh=Math.max(16,(int)Math.round(h*scale));
+                Mat small=keep(mem,new Mat());double scale=Math.min(1,(double)cfg.registrationSize/Math.max(w,h));int sw=Math.max(16,(int)Math.round(w*scale)),sh=Math.max(16,(int)Math.round(h*scale));
                 Imgproc.resize(gray,small,new Size(sw,sh),0,0,Imgproc.INTER_AREA);Imgproc.GaussianBlur(small,small,new Size(5,5),0);small.convertTo(small,CvType.CV_32F,1./255);
                 if(anchor==null){anchor=small.clone();fit=Mat.eye(2,3,CvType.CV_32F);status="anchor";}
                 else {
                     try {
-                        Mat mask=keep(mem,new Mat());cc=Video.findTransformECC(anchor,small,fit,Video.MOTION_EUCLIDEAN,new TermCriteria(TermCriteria.COUNT|TermCriteria.EPS,35,1e-5),mask,5);
+                        Mat mask=keep(mem,new Mat());cc=Video.findTransformECC(anchor,small,fit,Video.MOTION_EUCLIDEAN,new TermCriteria(TermCriteria.COUNT|TermCriteria.EPS,cfg.registrationIterations,1e-5),mask,5);
                         if(!Double.isFinite(cc)||cc<.78)throw new IllegalStateException("low correlation");status="locked";
                     } catch(Exception ex){reanchor(small);status="re-anchor: fit lost";cc=0;}
                 }
@@ -58,21 +80,33 @@ final class Engine {
                 Imgproc.warpAffine(input,fullRGB,transform,new Size(w,h),Imgproc.INTER_LINEAR|Imgproc.WARP_INVERSE_MAP,Core.BORDER_CONSTANT,Scalar.all(0));
                 Rect crop=new Rect(mx,my,w-2*mx,h-2*my);Mat ySlice=keep(mem,new Mat(fullY,crop)), rgbSlice=keep(mem,new Mat(fullRGB,crop));aligned=keep(mem,ySlice.clone());rgb=keep(mem,rgbSlice.clone());
             }
+            tReg=System.nanoTime()-t0;
             int aw=aligned.cols(),ah=aligned.rows();float[] clean=new float[aw*ah];aligned.get(0,0,clean);
             if(cfg.denoise)temporal.apply(clean,cfg.dn,cfg.noise,dt);else temporal.reset();
             Mat y=keep(mem,new Mat(ah,aw,CvType.CV_32F));y.put(0,0,clean);Mat out=y;
+            t0=System.nanoTime();
             float high=clock.upper(cfg.high),low=cfg.low;
             if(cfg.phase&&high>low){
                 int n=cfg.levels; ArrayList<Mat> bands=new ArrayList<>();Mat cur=y;
                 for(int j=0;j<n&&cur.cols()>=16&&cur.rows()>=16;j++){
                     Mat down=keep(mem,new Mat()),up=keep(mem,new Mat()),band=keep(mem,new Mat());Imgproc.pyrDown(cur,down);Imgproc.pyrUp(down,up,cur.size());Core.subtract(cur,up,band);bands.add(band);cur=down;
                 }
-                if(phases==null||phases.length!=bands.size())phases=new Signal.Phase[bands.size()];
-                for(int j=0;j<bands.size();j++){Mat b=bands.get(j);if(phases[j]==null||phases[j].w!=b.cols()||phases[j].h!=b.rows())phases[j]=new Signal.Phase(b.cols(),b.rows());float[] v=new float[b.rows()*b.cols()];b.get(0,0,v);
-                    phases[j].apply(v,dt,low,high,cfg.gain,cfg.noise/(float)Math.pow(1.4,j),cfg.phaseLimit,cfg.smooth,cfg.reliability);b.put(0,0,v);}
+                float[][] values=new float[bands.size()][];
+                for(int j=0;j<bands.size();j++){Mat band=bands.get(j);values[j]=new float[band.rows()*band.cols()];band.get(0,0,values[j]);}
+                if(gpu!=null){
+                    try{for(int j=0;j<bands.size();j++){Mat band=bands.get(j);gpu.apply(j,band.cols(),band.rows(),values[j],dt,low,high,cfg.gain,cfg.noise/(float)Math.pow(1.4,j),cfg.phaseLimit,cfg.smooth,cfg.reliability);}}
+                    catch(RuntimeException|LinkageError ex){disableGpu(ex);for(int j=0;j<bands.size();j++)bands.get(j).get(0,0,values[j]);}
+                }
+                if(gpu==null){
+                    if(phases==null||phases.length!=bands.size())phases=new Signal.Phase[bands.size()];
+                    for(int j=0;j<bands.size();j++){Mat band=bands.get(j);if(phases[j]==null||phases[j].w!=band.cols()||phases[j].h!=band.rows())phases[j]=new Signal.Phase(band.cols(),band.rows());
+                        phases[j].apply(values[j],dt,low,high,cfg.gain,cfg.noise/(float)Math.pow(1.4,j),cfg.phaseLimit,cfg.smooth,cfg.reliability,pool);}
+                }
+                for(int j=0;j<bands.size();j++)bands.get(j).put(0,0,values[j]);
                 for(int j=bands.size()-1;j>=0;j--){Mat up=keep(mem,new Mat()),sum=keep(mem,new Mat());Imgproc.pyrUp(cur,up,bands.get(j).size());Core.add(up,bands.get(j),sum);cur=sum;}out=cur;
-            }else {if(phases!=null)historyFrames=0;phases=null;}
-            if(phases!=null)historyFrames++;
+                historyFrames++;
+            }else {if(historyFrames>0){if(gpu!=null)gpu.clear();phases=null;historyFrames=0;}}
+            tPhase=System.nanoTime()-t0;
             int mode=cfg.view;float[] modified=new float[aw*ah];out.get(0,0,modified);
             Mat baseGray=keep(mem,new Mat()),output=keep(mem,new Mat(ah,aw,CvType.CV_8UC4));Imgproc.cvtColor(rgb,baseGray,Imgproc.COLOR_RGBA2GRAY);
             byte[] rgba=new byte[aw*ah*4],base=new byte[aw*ah];rgb.get(0,0,rgba);baseGray.get(0,0,base);
@@ -84,7 +118,7 @@ final class Engine {
                 for(int c=0;c<3;c++)rgba[p+c]=(byte)Math.round(Signal.clip(cfg.mono||mode==4?target:(rgba[p+c]&255)+d,0,255));rgba[p+3]=(byte)255;
             }
             output.put(0,0,rgba);Bitmap bm=Bitmap.createBitmap(aw,ah,Bitmap.Config.ARGB_8888);Utils.matToBitmap(output,bm);
-            return new Result(bm,String.format(Locale.US,"%s sample Hz • %d×%d • fit %s (%.2f) • x %.1f y %.1f θ %.2f°\nBand %.2f–%.2f Hz%s • phase %s • resets %d (%s)",fps>0?String.format(Locale.US,"%.1f",fps):"measuring",aw,ah,status,cc,dx,dy,angle,low,high,high<=low?" INACTIVE":high<cfg.high?" (rate limit)":"",!cfg.phase?"off":historyFrames<2?"warming/idle":Integer.toString(historyFrames),resets,resetReason));
+            return new Result(bm,String.format(Locale.US,"%s sample Hz • %d×%d • fit %s (%.2f) • x %.1f y %.1f θ %.2f°\nBand %.2f–%.2f Hz%s • phase %s • resets %d (%s)",fps>0?String.format(Locale.US,"%.1f",fps):"measuring",aw,ah,status,cc,dx,dy,angle,low,high,high<=low?" INACTIVE":high<cfg.high?" (rate limit)":"",!cfg.phase?"off":historyFrames<2?"warming/idle":Integer.toString(historyFrames),resets,resetReason)+"\n"+backendName+String.format(Locale.US," • ECC %.1f ms • MA %.1f ms • total %.1f ms",tReg/1e6,tPhase/1e6,(System.nanoTime()-started)/1e6)+(gpuFailed?" • "+gpuFailure:""));
         }finally{for(int i=mem.size()-1;i>=0;i--)mem.get(i).release();}
     }
     void reanchor(Mat small){resetReason="registration re-anchor";anchor.release();anchor=small.clone();fit.release();fit=Mat.eye(2,3,CvType.CV_32F);resetHistory();}

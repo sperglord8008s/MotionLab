@@ -8,6 +8,16 @@ public class SignalTest {
         clock.tick(1_200_000_000L);check(Math.abs(clock.rate()-5)<.001&&Math.abs(clock.upper(9.4f)-2.25)<.001,"5 Hz input limits band to 2.25 Hz");
         check(!clock.discontinuity(1_850_000_000L),"650 ms processing gap does not reset history");
         check(clock.discontinuity(4_000_000_000L)&&clock.discontinuity(1_100_000_000L),"long gap or backwards timestamp resets");
+        java.util.concurrent.ForkJoinPool pool=new java.util.concurrent.ForkJoinPool(4);
+        try{
+            Signal.Phase single=new Signal.Phase(64,32),multi=new Signal.Phase(64,32);
+            for(int frame=0;frame<24;frame++){
+                float[] a=new float[2048];for(int i=0;i<a.length;i++)a[i]=(float)(22*Math.cos(i%64*.8+Math.sin(frame*.2)*.09)+8*Math.sin(i/64*.34));
+                float[] b=a.clone();single.apply(a,1./30,.2f,5,12,2,1,true,true);multi.apply(b,1./30,.2f,5,12,2,1,true,true,pool);
+                if(!java.util.Arrays.equals(a,b))throw new AssertionError("parallel phase differs on frame "+frame);
+            }
+            check(true,"parallel phase is bit-identical to serial reference");
+        }finally{pool.shutdown();}
         float[] flat=new float[64];java.util.Arrays.fill(flat,100);Signal.deblock(flat,8,8,4,1,12);check(flat[27]==100,"deblock preserves constant");
         for(int i=0;i<64;i++)flat[i]=i%8<4?100:108;Signal.deblock(flat,8,8,4,1,12);check(flat[4]-flat[3]==4,"deblock halves small boundary step");
         for(int i=0;i<64;i++)flat[i]=i%8<4?20:200;Signal.deblock(flat,8,8,4,1,12);check(flat[4]-flat[3]==180,"deblock preserves large contrast boundary");
