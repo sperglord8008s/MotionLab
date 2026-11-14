@@ -3,6 +3,11 @@ import java.util.Random;
 public class SignalTest {
     static void check(boolean c,String s){if(!c)throw new AssertionError(s);System.out.println("PASS "+s);}
     public static void main(String[] args){
+        Signal.FrameClock clock=new Signal.FrameClock();clock.tick(1_000_000_000L);
+        check(clock.rate()==0,"sample rate unknown on initial frame");
+        clock.tick(1_200_000_000L);check(Math.abs(clock.rate()-5)<.001&&Math.abs(clock.upper(9.4f)-2.25)<.001,"5 Hz input limits band to 2.25 Hz");
+        check(!clock.discontinuity(1_850_000_000L),"650 ms processing gap does not reset history");
+        check(clock.discontinuity(4_000_000_000L)&&clock.discontinuity(1_100_000_000L),"long gap or backwards timestamp resets");
         float[] flat=new float[64];java.util.Arrays.fill(flat,100);Signal.deblock(flat,8,8,4,1,12);check(flat[27]==100,"deblock preserves constant");
         for(int i=0;i<64;i++)flat[i]=i%8<4?100:108;Signal.deblock(flat,8,8,4,1,12);check(flat[4]-flat[3]==4,"deblock halves small boundary step");
         for(int i=0;i<64;i++)flat[i]=i%8<4?20:200;Signal.deblock(flat,8,8,4,1,12);check(flat[4]-flat[3]==180,"deblock preserves large contrast boundary");

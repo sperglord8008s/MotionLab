@@ -42,12 +42,12 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: MotionLab-debug
-      - name: Publish initial debug prerelease
+      - name: Publish debug prerelease
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view v0.1.0 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "Initial release already exists; new APK available in run artifacts."
+          if gh release view v0.1.1 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Version release already exists; new APK available in run artifacts."
           else
-            gh release create v0.1.0 MotionLab-debug.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "MotionLab v0.1.0" --notes 'Experimental debug build; not device-verified.' --prerelease
+            gh release create v0.1.1 MotionLab-debug.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "MotionLab v0.1.1" --notes 'Experimental debug build; not device-verified.' --prerelease
           fi

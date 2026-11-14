@@ -21,3 +21,6 @@ Run bash tests/run.sh for pure Java signal tests. Android compile/device tests r
 - https://people.csail.mit.edu/nwadhwa/riesz-pyramid/
 - https://github.com/kaist-ami/Fast-MM
 - https://arxiv.org/abs/2609.04502
+
+## v0.1.1 live pipeline revision
+Separate acquisition/processing executors with a one-frame latest mailbox. Default 360 px live processing long edge, adjustable 240/360/480/720/native. Sampling rate is calculated from accepted capture timestamps; no nominal 30 Hz indication on reset. History survives gaps up to 2 seconds; explicit reset count and phase warmup indication. Residual is signed difference centered at 128. Low-resolution live mode trades spatial detail for throughput; for codec-aligned deblocking use native resolution on compressed sources. Debug APK signing may differ from previous build; if installation fails with a signature mismatch, uninstall the previous version first. On-device performance remains to be tested.

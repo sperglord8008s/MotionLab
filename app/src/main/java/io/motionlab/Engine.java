@@ -18,18 +18,23 @@ final class Engine {
         Result(Bitmap b,String d){bitmap=b;diagnostic=d;}
     }
     final Config cfg; final Signal.Temporal temporal=new Signal.Temporal();
-    Mat anchor, fit; Signal.Phase[] phases; long last=0; int generation=-1, width=0,height=0;
-    double fps=0,cc=1,dx=0,dy=0,angle=0; String status="";
+    Mat anchor, fit; Signal.Phase[] phases; final Signal.FrameClock clock=new Signal.FrameClock(); int generation=-1, width=0,height=0, historyFrames=0, resets=0;
+    double fps=0,cc=1,dx=0,dy=0,angle=0; String status="", resetReason="startup";
     Engine(Config c){cfg=c;}
-    void resetHistory(){temporal.reset();phases=null;}
-    void reset(){if(anchor!=null)anchor.release();if(fit!=null)fit.release();anchor=fit=null;last=0;fps=0;resetHistory();}
+    void resetHistory(){temporal.reset();phases=null;historyFrames=0;resets++;}
+    void reset(){if(anchor!=null)anchor.release();if(fit!=null)fit.release();anchor=fit=null;clock.reset();fps=0;resetHistory();}
     static Mat keep(ArrayList<Mat> list,Mat m){list.add(m);return m;}
     Result process(Mat input,long ns){
         ArrayList<Mat> mem=new ArrayList<>();
         try {
             int w=input.cols(),h=input.rows(); if(w<32||h<32)throw new IllegalArgumentException("Frame too small");
-            if(generation!=cfg.generation||w!=width||h!=height||(last!=0&&(ns<=last||ns-last>500_000_000L))){reset();generation=cfg.generation;width=w;height=h;}
-            double dt=last==0?1./30:(ns-last)*1e-9;last=ns;fps=fps==0?1/dt:.9*fps+.1/dt;
+            int gen=cfg.generation;
+            boolean geometry=w!=width||h!=height, gap=clock.discontinuity(ns);
+            if(generation!=gen||geometry||gap){
+                resetReason=gap?"timestamp gap/order":geometry?"geometry":"source/settings/reset";
+                reset();generation=gen;width=w;height=h;
+            }
+            double dt=clock.tick(ns);fps=clock.rate();
             Mat gray8=keep(mem,new Mat()), gray=keep(mem,new Mat());Imgproc.cvtColor(input,gray8,Imgproc.COLOR_RGBA2GRAY);gray8.convertTo(gray,CvType.CV_32F);
             float[] luma=new float[w*h];gray.get(0,0,luma);Signal.deblock(luma,w,h,cfg.grid,cfg.block,cfg.blockThreshold);gray.put(0,0,luma);
             Mat aligned=gray, rgb=input; status="off";cc=1;dx=dy=angle=0;
@@ -56,7 +61,7 @@ final class Engine {
             int aw=aligned.cols(),ah=aligned.rows();float[] clean=new float[aw*ah];aligned.get(0,0,clean);
             if(cfg.denoise)temporal.apply(clean,cfg.dn,cfg.noise,dt);else temporal.reset();
             Mat y=keep(mem,new Mat(ah,aw,CvType.CV_32F));y.put(0,0,clean);Mat out=y;
-            float high=Math.min(cfg.high,(float)(fps*.45)),low=cfg.low;
+            float high=clock.upper(cfg.high),low=cfg.low;
             if(cfg.phase&&high>low){
                 int n=cfg.levels; ArrayList<Mat> bands=new ArrayList<>();Mat cur=y;
                 for(int j=0;j<n&&cur.cols()>=16&&cur.rows()>=16;j++){
@@ -66,7 +71,8 @@ final class Engine {
                 for(int j=0;j<bands.size();j++){Mat b=bands.get(j);if(phases[j]==null||phases[j].w!=b.cols()||phases[j].h!=b.rows())phases[j]=new Signal.Phase(b.cols(),b.rows());float[] v=new float[b.rows()*b.cols()];b.get(0,0,v);
                     phases[j].apply(v,dt,low,high,cfg.gain,cfg.noise/(float)Math.pow(1.4,j),cfg.phaseLimit,cfg.smooth,cfg.reliability);b.put(0,0,v);}
                 for(int j=bands.size()-1;j>=0;j--){Mat up=keep(mem,new Mat()),sum=keep(mem,new Mat());Imgproc.pyrUp(cur,up,bands.get(j).size());Core.add(up,bands.get(j),sum);cur=sum;}out=cur;
-            }else phases=null;
+            }else {if(phases!=null)historyFrames=0;phases=null;}
+            if(phases!=null)historyFrames++;
             int mode=cfg.view;float[] modified=new float[aw*ah];out.get(0,0,modified);
             Mat baseGray=keep(mem,new Mat()),output=keep(mem,new Mat(ah,aw,CvType.CV_8UC4));Imgproc.cvtColor(rgb,baseGray,Imgproc.COLOR_RGBA2GRAY);
             byte[] rgba=new byte[aw*ah*4],base=new byte[aw*ah];rgb.get(0,0,rgba);baseGray.get(0,0,base);
@@ -78,9 +84,9 @@ final class Engine {
                 for(int c=0;c<3;c++)rgba[p+c]=(byte)Math.round(Signal.clip(cfg.mono||mode==4?target:(rgba[p+c]&255)+d,0,255));rgba[p+3]=(byte)255;
             }
             output.put(0,0,rgba);Bitmap bm=Bitmap.createBitmap(aw,ah,Bitmap.Config.ARGB_8888);Utils.matToBitmap(output,bm);
-            return new Result(bm,String.format(Locale.US,"%.1f fps • %d×%d • fit %s (%.2f) • x %.1f y %.1f θ %.2f°\nBand %.2f–%.2f Hz%s",fps,aw,ah,status,cc,dx,dy,angle,low,high,high<=low?" INACTIVE":high<cfg.high?" (Nyquist guard)":""));
+            return new Result(bm,String.format(Locale.US,"%s sample Hz • %d×%d • fit %s (%.2f) • x %.1f y %.1f θ %.2f°\nBand %.2f–%.2f Hz%s • phase %s • resets %d (%s)",fps>0?String.format(Locale.US,"%.1f",fps):"measuring",aw,ah,status,cc,dx,dy,angle,low,high,high<=low?" INACTIVE":high<cfg.high?" (rate limit)":"",!cfg.phase?"off":historyFrames<2?"warming/idle":Integer.toString(historyFrames),resets,resetReason));
         }finally{for(int i=mem.size()-1;i>=0;i--)mem.get(i).release();}
     }
-    void reanchor(Mat small){anchor.release();anchor=small.clone();fit.release();fit=Mat.eye(2,3,CvType.CV_32F);resetHistory();}
+    void reanchor(Mat small){resetReason="registration re-anchor";anchor.release();anchor=small.clone();fit.release();fit=Mat.eye(2,3,CvType.CV_32F);resetHistory();}
     static boolean inside(double c,double s,double dx,double dy,int w,int h,int mx,int my){for(int x:new int[]{mx,w-1-mx})for(int y:new int[]{my,h-1-my}){double xx=c*x-s*y+dx,yy=s*x+c*y+dy;if(xx<-.01||yy<-.01||xx>w-1+.01||yy>h-1+.01)return false;}return true;}
 }

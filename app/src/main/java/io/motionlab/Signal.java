@@ -3,6 +3,21 @@ package io.motionlab;
 /** Pure Java, independently testable signal-processing primitives. Units: luma 0..255, radians, seconds. */
 final class Signal {
     static float clip(float v,float lo,float hi){return Math.max(lo,Math.min(hi,v));}
+    /** Effective sample clock: never infer 30 Hz after a history reset. */
+    static final class FrameClock {
+        long last;
+        double period;
+        void reset(){last=0;period=0;}
+        boolean discontinuity(long ns){return last!=0&&(ns<=last||ns-last>2_000_000_000L);}
+        double tick(long ns){
+            double dt=last==0?1./30:(ns-last)*1e-9;
+            if(last!=0)period=period==0?dt:.75*period+.25*dt;
+            last=ns;
+            return dt;
+        }
+        double rate(){return period>0?1/period:0;}
+        float upper(float requested){return period>0?Math.min(requested,(float)(.45/period)):requested;}
+    }
     static final class Temporal {
         float[] previous;
         void reset(){previous=null;}
@@ -70,11 +85,10 @@ final class Signal {
                 }
                 float c=prev[i],qx=px[i],qy=py[i];
                 // Project phase vector onto local phase orientation; cap synthetic shift to avoid wrapping.
-                float q=(float)Math.hypot(qx,qy);
-                if(q<1e-6f)continue;
+                if(qx*qx+qy*qy<1e-12f)continue;
                 // Orientation chosen by local instantaneous phase; vector rotation avoids sign ambiguity at zero crossings.
                 float ax=dx*gain*weight[i],ay=dy*gain*weight[i];
-                float theta=(float)Math.hypot(ax,ay);
+                float theta=(float)Math.sqrt(ax*ax+ay*ay);
                 if(theta<1e-7f)continue;
                 float t=Math.min(theta,maxPhase);
                 b[i]=(float)(c*Math.cos(t)-(qx*ax+qy*ay)/theta*Math.sin(t));
