@@ -67,7 +67,10 @@ for text in 'SHOWCASE' 'ALL CONTROLS' 'CAPTURE' 'buildExpertControls' \
   'Eulerian upper frequency (Hz)' 'Eulerian luminance gain (Y)' \
   'Eulerian blue-difference gain (U)' 'Eulerian red-difference gain (V)' \
   'Remove motion specks below (pixels)' 'Fill enclosed mask holes up to (pixels)' \
-  'Eulerian colour isolated on black' '09  Eulerian colour bandpass'; do
+  'Eulerian colour isolated on black' '09  Eulerian colour bandpass' \
+  'Scene  +  Style' '1  SCENE' '2  STYLE' 'Motion' 'Colour' 'Combined' \
+  'Recommended Scene + Style pairings' 'Quick Tune ▼' 'SIGNAL_KEYS' \
+  'chooseClassicLook' 'showcaseCard' 'SCENE  ' 'STYLE  '; do
   grep -Fq "$text" "$main" || { echo "Missing UI feature $text" >&2; exit 1; }
 done
 grep -Fq 'static final String[] NAMES' "$profiles"

@@ -97,10 +97,13 @@ final class Profiles {
     static int apply(JSONObject j,Engine.Config dest)throws Exception{
         if(j.getInt("schema")!=1)throw new IllegalArgumentException("Unknown profile schema");
         Engine.Config c=new Engine.Config();
-        for(String k:new String[]{"stab","denoise","phase","reliability","smooth","mono","eulerSpatialSmooth"}){Field f=Engine.Config.class.getDeclaredField(k);if(j.has(k))f.setBoolean(c,j.getBoolean(k));}
+        for(String k:new String[]{"stab","denoise","phase","reliability","smooth","mono","eulerSpatialSmooth","sceneStyle"}){Field f=Engine.Config.class.getDeclaredField(k);if(j.has(k))f.setBoolean(c,j.getBoolean(k));}
         c.gain=(float)number(j,"gain",c.gain,0,100);c.low=(float)number(j,"low",c.low,.05,5);c.high=(float)number(j,"high",c.high,.1,25);
         c.noise=(float)number(j,"noise",c.noise,.5,20);c.dn=(float)number(j,"dn",c.dn,0,1);c.block=(float)number(j,"block",c.block,0,1);c.blockThreshold=(float)number(j,"blockThreshold",c.blockThreshold,2,40);c.phaseLimit=(float)number(j,"phaseLimit",c.phaseLimit,.1,3);c.crop=(float)number(j,"crop",c.crop,0,.25);
-        c.grid=integer(j,"grid",c.grid,4,32);c.levels=integer(j,"levels",c.levels,1,6);c.view=integer(j,"view",c.view,0,17);c.threads=integer(j,"threads",c.threads,1,16);c.backend=integer(j,"backend",c.backend,0,1);c.registrationSize=integer(j,"registrationSize",c.registrationSize,120,640);c.registrationIterations=integer(j,"registrationIterations",c.registrationIterations,5,60);
+        c.grid=integer(j,"grid",c.grid,4,32);c.levels=integer(j,"levels",c.levels,1,6);c.view=integer(j,"view",c.view,0,17);
+        c.sceneId=integer(j,"sceneId",c.sceneId,-1,SceneStyleCatalog.SCENES.length-1);
+        c.sceneEngine=integer(j,"sceneEngine",c.sceneEngine,0,2);
+        c.styleId=integer(j,"styleId",c.styleId,0,SceneStyleCatalog.STYLES.length-1);c.threads=integer(j,"threads",c.threads,1,16);c.backend=integer(j,"backend",c.backend,0,1);c.registrationSize=integer(j,"registrationSize",c.registrationSize,120,640);c.registrationIterations=integer(j,"registrationIterations",c.registrationIterations,5,60);
         c.isolationThreshold=(float)number(j,"isolationThreshold",c.isolationThreshold,1,35);
         c.isolationSoftness=(float)number(j,"isolationSoftness",c.isolationSoftness,.5,40);
         c.isolationLearnSeconds=(float)number(j,"isolationLearnSeconds",c.isolationLearnSeconds,.5,90);
@@ -133,6 +136,8 @@ final class Profiles {
         if(size!=0&&size!=240&&size!=360&&size!=480&&size!=720)throw new IllegalArgumentException("Invalid resolution");
         if(c.low>=c.high||c.eulerLow>=c.eulerHigh)
             throw new IllegalArgumentException("Phase and Eulerian frequency ranges need low < high");
+        if(c.sceneStyle&&c.sceneId>=0&&SceneStyleCatalog.scene(c.sceneId).engine!=c.sceneEngine)
+            throw new IllegalArgumentException("Saved Scene engine does not match Scene identifier");
         for(Field field:Engine.Config.class.getDeclaredFields()){if(allowed(field))field.set(dest,field.get(c));}
         dest.generation++;return size;
     }

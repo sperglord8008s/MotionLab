@@ -48,6 +48,7 @@ public class MainActivity extends ComponentActivity {
     final ArrayList<TextView> expertHeaders=new ArrayList<>();
     final ArrayList<String> expertSectionNames=new ArrayList<>();
     int activeTab=0, selectedShowcase=-1, lastShowcase=-1;
+    int sceneStylePage=0, selectedStyleGroup=0; boolean quickTuneExpanded=false;
     String activeProfileTitle="Custom settings";
     String fullDiagnostics="Camera or local video • tap diagnostics for details";
     volatile int source=0; volatile boolean paused=false; boolean initialized=false, front=false; int resolution=640; volatile int liveSize=360;
@@ -66,7 +67,7 @@ public class MainActivity extends ComponentActivity {
         masthead.addView(brandIcon,new LinearLayout.LayoutParams(dp(42),dp(42)));
         LinearLayout brandCopy=new LinearLayout(this);brandCopy.setPadding(dp(8),0,0,0);
         brandCopy.setOrientation(LinearLayout.VERTICAL);masthead.addView(brandCopy,new LinearLayout.LayoutParams(0,-2,1));
-        TextView title=label("MotionLab  ·  v0.2.8",19);title.setTypeface(null,Typeface.BOLD);
+        TextView title=label("MotionLab  ·  v0.2.9",19);title.setTypeface(null,Typeface.BOLD);
         title.setTextColor(0xfff3f9fc);brandCopy.addView(title);
         TextView strap=label("Motion  /  Colour  /  Isolation",11);strap.setTextColor(0xff8fe4dc);brandCopy.addView(strap);
         TextView about=label("ⓘ",25);about.setContentDescription("About and licenses");
@@ -134,10 +135,19 @@ public class MainActivity extends ComponentActivity {
         diagnostics.setText(first+(second.isEmpty()?"":"\n"+second));
     }
     void updateSelectionLabel(){
-        if(selectionLabel!=null)selectionLabel.setText(activeProfileTitle+"  •  "+ShowcaseCatalog.outputName(cfg.view));
+        if(selectionLabel==null)return;
+        if(cfg.sceneStyle){
+            String scene=cfg.sceneId>=0?SceneStyleCatalog.scene(cfg.sceneId).name:"Custom "+SceneStyleCatalog.engineName(cfg.sceneEngine);
+            selectionLabel.setText("SCENE  "+scene+"    |    STYLE  "+SceneStyleCatalog.style(cfg.styleId).name);
+        }else{
+            selectionLabel.setText(activeProfileTitle+"  •  "+ShowcaseCatalog.outputName(cfg.view));
+        }
     }
     void markModified(){
-        selectedShowcase=-1;activeProfileTitle="Custom settings";updateSelectionLabel();
+        selectedShowcase=-1;
+        if(cfg.sceneStyle){cfg.sceneId=-1;activeProfileTitle="Custom scene tuning";}
+        else activeProfileTitle="Custom settings";
+        updateSelectionLabel();
     }
     void showTab(int page){
         activeTab=Math.max(0,Math.min(2,page));
@@ -196,7 +206,26 @@ public class MainActivity extends ComponentActivity {
         heading.setTypeface(null,Typeface.BOLD);heading.setTextColor(0xff9cece1);group.addView(heading);
         group.addView(label("These are shortcuts to the same engine values in All Controls. Every other parameter stays available.",12));
         LinearLayout saved=activeGroup;activeGroup=group;
-        if(cfg.view>=15&&cfg.view<=17){
+        if(cfg.sceneStyle){
+            if(cfg.sceneEngine==SceneStyleCatalog.PHASE){
+                slider("Scene phase magnification",0,100,cfg.gain,1,v->cfg.gain=v,"Amplified displacement, subject to actual frame rate and artifact limits.");
+                slider("Scene phase lower cutoff (Hz)",.05f,5,cfg.low,.05f,v->cfg.low=v,"Which slow movements enter the phase magnification.");
+                slider("Scene phase upper cutoff (Hz)",.1f,25,cfg.high,.1f,v->cfg.high=v,"Fastest accepted movement frequency.");
+            }else if(cfg.sceneEngine==SceneStyleCatalog.EULERIAN){
+                slider("Scene colour lower cutoff (Hz)",.05f,5,cfg.eulerLow,.05f,v->cfg.eulerLow=v,"Colour temporal bandpass lower cutoff.");
+                slider("Scene colour upper cutoff (Hz)",.1f,25,cfg.eulerHigh,.1f,v->cfg.eulerHigh=v,"Colour temporal bandpass upper cutoff.");
+                slider("Scene blue colour gain",0,32,cfg.eulerU,.25f,v->cfg.eulerU=v,"Blue difference temporal signal gain.");
+                slider("Scene red colour gain",0,32,cfg.eulerV,.25f,v->cfg.eulerV=v,"Red difference temporal signal gain.");
+            }else{
+                slider("Scene RGB amplification",0,32,cfg.memadGain,.25f,v->cfg.memadGain=v,"MEMAD RGB temporal difference gain.");
+                slider("Scene reference frames",1,12,cfg.memadWindow,1,v->cfg.memadWindow=(int)v,"Length of the RGB moving-average reference.");
+            }
+            if(SceneStyleCatalog.needsForeground(cfg.styleId)){
+                slider("Style motion mask threshold",1,35,cfg.isolationThreshold,.5f,v->cfg.isolationThreshold=v,"How much movement must be detected before pixels become visible.");
+            }else{
+                slider("Style visibility",.5f,20,cfg.detectGain,.5f,v->cfg.detectGain=v,"Controls display contrast without changing the detection engine.");
+            }
+        }else if(cfg.view>=15&&cfg.view<=17){
             slider("Eulerian colour frequency (low Hz)",.05f,5,cfg.eulerLow,.05f,v->cfg.eulerLow=v,"Bandpass lower cutoff.");
             slider("Eulerian colour frequency (high Hz)",.1f,25,cfg.eulerHigh,.1f,v->cfg.eulerHigh=v,"Bandpass upper cutoff, subject to frame rate.");
             slider("Eulerian U / blue colour gain",0,32,cfg.eulerU,.25f,v->cfg.eulerU=v,"Increase filtered blue-difference sensitivity.");
@@ -223,7 +252,10 @@ public class MainActivity extends ComponentActivity {
         activeGroup=saved;
         LinearLayout actions=new LinearLayout(this);group.addView(actions);
         button(actions,"All expert settings",()->{
-            showTab(1);int focus=cfg.view>=15?8:cfg.view>=11?5:cfg.view==9||cfg.view==10?4:cfg.view>=5?3:7;
+            showTab(1);
+            int focus=cfg.sceneStyle?(cfg.sceneEngine==SceneStyleCatalog.EULERIAN?8:
+                cfg.sceneEngine==SceneStyleCatalog.MEMAD?4:7):
+                cfg.view>=15?8:cfg.view>=11?5:cfg.view==9||cfg.view==10?4:cfg.view>=5?3:7;
             focusExpertSection(focus);
         });
         button(actions,"Save these settings",this::profileMenu);
@@ -258,36 +290,153 @@ public class MainActivity extends ComponentActivity {
     }
     void buildShowcase(){
         activeGroup=controls;
-        TextView heading=label("Choose a look",21);heading.setTextColor(0xfff5f8ff);controls.addView(heading);
-        controls.addView(label("Apply a complete processing profile in one tap. Preview remains live. No expert settings are locked or hidden.",13));
-        LinearLayout row=new LinearLayout(this);controls.addView(row);
-        button(row,"All 22 technical presets",this::choosePreset);
-        button(row,"Saved profiles",this::profileMenu);
-        buildQuickTune();
-        final int[] hues={0xff79e5ce,0xffe992c4,0xfff8bc73,0xff7faafa,0xffb9a6ed,0xffcce37b,0xffe6a680,0xffe85d9d};
-        for(int i=0;i<ShowcaseCatalog.ITEMS.length;i++){
-            final int chosen=i;ShowcaseCatalog.Item item=ShowcaseCatalog.get(i);
-            LinearLayout card=new LinearLayout(this);card.setOrientation(LinearLayout.VERTICAL);
-            card.setPadding(dp(14),dp(10),dp(14),dp(10));
-            boolean current=selectedShowcase==i;
-            card.setBackground(panelDrawable(0xff16222c,current?0xff8fe4dc:0xff314453,14));
-            LinearLayout.LayoutParams margin=new LinearLayout.LayoutParams(-1,-2);
-            margin.setMargins(dp(2),dp(7),dp(2),dp(7));controls.addView(card,margin);
-            LinearLayout top=new LinearLayout(this);top.setGravity(android.view.Gravity.CENTER_VERTICAL);card.addView(top);
-            TextView dot=label("●",20);dot.setTextColor(hues[i]);top.addView(dot,new LinearLayout.LayoutParams(dp(28),-2));
-            TextView name=label(item.title+(current?"  ✓":""),17);
-            name.setTextColor(0xfff0f6fa);name.setTypeface(null,android.graphics.Typeface.BOLD);
-            top.addView(name,new LinearLayout.LayoutParams(0,-2,1));
-            TextView category=label(item.category,11);category.setTextColor(hues[i]);top.addView(category);
-            TextView tagline=label(item.tagline,12);tagline.setTextColor(0xff9be2db);card.addView(tagline);
-            TextView description=label(item.description,13);description.setTextColor(0xffd6e0e9);card.addView(description);
-            LinearLayout buttons=new LinearLayout(this);card.addView(buttons);
-            button(buttons,current?"Applied ✓":"Apply look",()->applyShowcase(chosen,false));
-            button(buttons,"Apply & fine tune",()->applyShowcase(chosen,true));
-            TextView caution=label(item.caution,11);caution.setTextColor(0xffa8bac8);card.addView(caution);
-            card.setOnClickListener(v->applyShowcase(chosen,false));
+        TextView heading=label("Scene  +  Style",21);
+        heading.setTextColor(0xfff6f9ff);heading.setTypeface(null,Typeface.BOLD);
+        controls.addView(heading);
+        controls.addView(label("SCENE targets what changes. STYLE changes how those measurements appear. Choose either independently; neither limits expert control.",13));
+        TextView current=label(cfg.sceneStyle?
+            "Scene: "+(cfg.sceneId>=0?SceneStyleCatalog.scene(cfg.sceneId).name:"Custom "+SceneStyleCatalog.engineName(cfg.sceneEngine))+
+            "    |    Style: "+SceneStyleCatalog.style(cfg.styleId).name:
+            "Legacy processing mode • Select Scene to begin the independent workflow",12);
+        current.setTextColor(0xff9eeae0);controls.addView(current);
+        LinearLayout tabs=new LinearLayout(this);controls.addView(tabs);
+        button(tabs,sceneStylePage==0?"1  SCENE  ✓":"1  SCENE",()->{sceneStylePage=0;showTab(0);});
+        button(tabs,sceneStylePage==1?"2  STYLE  ✓":"2  STYLE",()->{sceneStylePage=1;showTab(0);});
+        LinearLayout actions=new LinearLayout(this);controls.addView(actions);
+        button(actions,"Suggested pairings",this::chooseRecipe);
+        button(actions,"Saved profiles",this::profileMenu);
+        LinearLayout additional=new LinearLayout(this);controls.addView(additional);
+        button(additional,"22 technical presets",this::choosePreset);
+        button(additional,"8 classic looks",this::chooseClassicLook);
+        LinearLayout tuneBar=new LinearLayout(this);controls.addView(tuneBar);
+        button(tuneBar,quickTuneExpanded?"Hide Quick Tune ▲":"Quick Tune ▼",()->{
+            quickTuneExpanded=!quickTuneExpanded;showTab(0);
+        });
+        if(quickTuneExpanded)buildQuickTune();
+
+        if(sceneStylePage==0){
+            controls.addView(label("SCENES — signal processing targets (12)",17));
+            String prior="";
+            for(int i=0;i<SceneStyleCatalog.SCENES.length;i++){
+                final int index=i;SceneStyleCatalog.Scene scene=SceneStyleCatalog.scene(i);
+                if(!prior.equals(scene.category)){
+                    prior=scene.category;
+                    TextView section=label(scene.category.toUpperCase(Locale.ROOT),13);
+                    section.setTextColor(0xff80dacd);controls.addView(section);
+                }
+                LinearLayout card=showcaseCard(scene.name,scene.description,scene.note,cfg.sceneStyle&&cfg.sceneId==i);
+                TextView meta=label(SceneStyleCatalog.engineName(scene.engine),12);
+                meta.setTextColor(0xff86bacf);card.addView(meta);
+                LinearLayout row=new LinearLayout(this);card.addView(row);
+                button(row,cfg.sceneStyle&&cfg.sceneId==i?"Selected ✓":"Select scene",()->applyScene(index,false));
+                button(row,"Scene → styles",()->applyScene(index,true));
+            }
+        }else{
+            controls.addView(label("STYLES — presentation only (18)",17));
+            LinearLayout categories=new LinearLayout(this);controls.addView(categories);
+            for(int i=0;i<3;i++){
+                final int index=i;
+                button(categories,(selectedStyleGroup==i?"✓ ":"")+SceneStyleCatalog.groupName(i),
+                    ()->{selectedStyleGroup=index;showTab(0);});
+            }
+            TextView note=label(selectedStyleGroup==SceneStyleCatalog.MOTION?
+                "Motion: detection, moving objects, heat, edge enhancement and background subtraction.":
+                selectedStyleGroup==SceneStyleCatalog.COLOUR?
+                "Colour: enhanced RGB, signed chrominance differences, false-colour heat and fringes.":
+                "Combined: motion and colour together, including spectral blackout and before/after comparison.",12);
+            controls.addView(note);
+            for(int i=0;i<SceneStyleCatalog.STYLES.length;i++){
+                final int index=i;SceneStyleCatalog.Style style=SceneStyleCatalog.style(i);
+                if(style.group!=selectedStyleGroup)continue;
+                LinearLayout card=showcaseCard(style.name,style.description,style.note,
+                    cfg.sceneStyle&&cfg.styleId==i);
+                LinearLayout row=new LinearLayout(this);card.addView(row);
+                button(row,cfg.sceneStyle&&cfg.styleId==i?"Selected ✓":"Apply style",()->applyStyle(index));
+                button(row,"Adjust appearance",()->{
+                    applyStyle(index);showTab(1);
+                    focusExpertSection(SceneStyleCatalog.needsForeground(index)?5:
+                        index==8||index==1||index==2||index==11||index==12||index==14?3:2);
+                });
+            }
         }
-        controls.addView(label("For exact reproducibility use Saved profiles → Export current profile (JSON). Changing a manual control marks the view as custom but never discards the selected values.",12));
+        controls.addView(label("The raw algorithm modes, full technical presets and all manual parameters remain in All Controls. Export a named JSON profile to reproduce any Scene + Style combination.",12));
+    }
+    LinearLayout showcaseCard(String title,String detail,String caution,boolean selected){
+        LinearLayout card=new LinearLayout(this);card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(12),dp(8),dp(12),dp(8));
+        card.setBackground(panelDrawable(selected?0xff17363b:0xff17222e,
+            selected?0xff8ee7dc:0xff304555,12));
+        LinearLayout.LayoutParams margin=new LinearLayout.LayoutParams(-1,-2);
+        margin.setMargins(dp(2),dp(5),dp(2),dp(5));controls.addView(card,margin);
+        TextView name=label(title+(selected?"   ✓":""),16);
+        name.setTypeface(null,Typeface.BOLD);name.setTextColor(0xfff0f7fa);card.addView(name);
+        TextView text=label(detail,13);text.setTextColor(0xffcfdae7);card.addView(text);
+        TextView warning=label(caution,11);warning.setTextColor(0xffa1b5c5);card.addView(warning);
+        return card;
+    }
+    static final String[] SIGNAL_KEYS={
+        "stab","denoise","phase","reliability","smooth","mono",
+        "gain","low","high","noise","dn","phaseLimit","crop",
+        "levels","registrationSize","registrationIterations",
+        "eulerLow","eulerHigh","eulerY","eulerU","eulerV",
+        "eulerNoiseGate","eulerChannels","eulerSpatialSmooth",
+        "memadGain","memadWindow","memadChannels",
+        "isolationThreshold","isolationChroma","isolationSupport"
+    };
+    void applyScene(int id,boolean openStyles){
+        try{
+            if(recording!=null){info("Stop recording or export before changing the Scene.");return;}
+            SceneStyleCatalog.Scene scene=SceneStyleCatalog.scene(id);
+            JSONObject source=Profiles.preset(scene.profile);
+            JSONObject merged=Profiles.save(cfg,liveSize,scene.name);
+            // Transfer signal-target settings only. Never overwrite the Style.
+            for(String key:SIGNAL_KEYS)if(source.has(key))merged.put(key,source.get(key));
+            merged.put("sceneStyle",true);merged.put("sceneId",id);
+            merged.put("sceneEngine",scene.engine);
+            merged.put("phase",scene.engine==SceneStyleCatalog.PHASE);
+            if(scene.engine==SceneStyleCatalog.EULERIAN){
+                merged.put("isolationChroma",1.35);
+                merged.put("isolationThreshold",2.5);
+                merged.put("isolationSupport",0);
+            }
+            // Source resolution is a performance setting, not a Style setting.
+            merged.put("liveSize",source.getInt("liveSize"));
+            liveSize=Profiles.apply(merged,cfg);
+            selectedShowcase=-1;activeProfileTitle=scene.name;
+            if(openStyles)sceneStylePage=1;
+            showTab(0);
+            Toast.makeText(this,"Scene: "+scene.name,Toast.LENGTH_SHORT).show();
+        }catch(Exception e){failure(e,source);}
+    }
+    void applyStyle(int id){
+        try{
+            if(recording!=null){info("Stop recording or export before changing the Style.");return;}
+            SceneStyleCatalog.style(id);
+            if(!cfg.sceneStyle)applyScene(0,false);
+            cfg.styleId=id;selectedShowcase=-1;
+            if(id==6&&cfg.isolationHold<.45f)cfg.isolationHold=.55f;
+            activeProfileTitle="Scene + Style";
+            showTab(0);
+            Toast.makeText(this,"Style: "+SceneStyleCatalog.style(id).name,Toast.LENGTH_SHORT).show();
+        }catch(Exception e){failure(e,source);}
+    }
+    void chooseRecipe(){
+        String[] names=new String[SceneStyleCatalog.RECIPES.length];
+        for(int i=0;i<names.length;i++)names[i]=SceneStyleCatalog.recipe(i).name;
+        new android.app.AlertDialog.Builder(this).setTitle("Recommended Scene + Style pairings")
+            .setItems(names,(d,index)->{
+                SceneStyleCatalog.Recipe recipe=SceneStyleCatalog.recipe(index);
+                applyScene(recipe.scene,false);
+                if(cfg.sceneStyle){cfg.styleId=recipe.style;sceneStylePage=1;showTab(0);
+                    info(recipe.name+"\n\n"+recipe.description+"\n\nAll settings can still be adjusted manually.");}
+            }).setNegativeButton("Close",null).show();
+    }
+    void chooseClassicLook(){
+        String[] names=new String[ShowcaseCatalog.ITEMS.length];
+        for(int i=0;i<names.length;i++)names[i]=ShowcaseCatalog.get(i).title;
+        new android.app.AlertDialog.Builder(this).setTitle("Classic complete looks")
+            .setItems(names,(d,index)->applyShowcase(index,false))
+            .setNegativeButton("Close",null).show();
     }
     void applyShowcase(int index,boolean fineTune){
         try{
@@ -374,7 +523,7 @@ public class MainActivity extends ComponentActivity {
 "Motion-only / phase amplified — black background",
 "Eulerian colour — frequency-selective YUV",
 "Eulerian signed colour residual (grey = zero)",
-"Eulerian colour isolated on black"},cfg.view,i->cfg.view=i);
+"Eulerian colour isolated on black"},cfg.view,i->{cfg.view=i;cfg.sceneStyle=false;cfg.generation++;});
         spinner("Live processing long edge (px)",new String[]{"240 — speed","360 — balanced","480 — detail","720 — high detail","Native — slow"},sizeIndex(liveSize),i->{liveSize=new int[]{240,360,480,720,0}[i];});
         section("04  Motion visualisation","Chroma fringes, heatmaps, glow and edge detection",false);
         target().addView(label("Motion Chroma uses the amplified-minus-stabilized luminance residual. Warm/cool colours mean brighter/darker fringe, NOT a physical motion direction. Edge Vision is a stylistic edge filter that also lights up static details.",12));
