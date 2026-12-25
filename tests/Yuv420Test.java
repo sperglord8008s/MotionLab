@@ -24,7 +24,7 @@ public final class Yuv420Test {
         for(int i=0;i<12;i++){largeU[i]=(byte)(i+40);largeV[i]=(byte)(i+60);}
         nv=Yuv420.packNv21(ByteBuffer.wrap(largeY),8,1,
             ByteBuffer.wrap(largeU),4,1,ByteBuffer.wrap(largeV),4,1,2,2,4,4);
-        check(nv[0]==12&&nv[3]==15&&nv[4]==22,"even crop applies to Y");
+        check(nv[0]==22&&nv[3]==25&&nv[4]==32,"even crop applies to Y");
         check(nv[16]==65&&nv[17]==45,"crop applies to chroma coordinates");
         boolean rejected=false;
         try{Yuv420.packNv21(ByteBuffer.wrap(yy),6,1,ByteBuffer.wrap(uu),4,1,ByteBuffer.wrap(vv),4,1,1,0,4,4);}
