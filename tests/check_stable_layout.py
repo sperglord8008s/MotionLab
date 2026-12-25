@@ -11,7 +11,7 @@ must={
  "profile truncation":"selectionLabel.setEllipsize(TextUtils.TruncateAt.END)",
  "complete diagnostic storage":"fullDiagnostics=fullText",
  "complete diagnostic details dialog":'.setMessage(fullDiagnostics)',
- "central diagnostic updater":'setDiagnostics(r.diagnostic+report+" • "+cameraLockStatus+exportStatus)',
+ "central diagnostic updater":'setDiagnostics(r.diagnostic+report+" • "+(cfg.cameraBackend==1',
  "stable video completion notification":'setDiagnostics(fullDiagnostics+" • end of file',
 }
 for reason,token in must.items():
