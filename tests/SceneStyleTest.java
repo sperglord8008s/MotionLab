@@ -59,16 +59,34 @@ public final class SceneStyleTest {
             for(int k=3;k<a.length;k+=4)if(u(a[k])!=255)throw new AssertionError("Style damaged alpha "+style);
         }
         check(Arrays.equals(orig,base),"Style processing does not modify scene source");
+        byte[] rawNatural=change.clone();
+        int originalCount=SceneStyleRenderer.render(base,rawNatural,clean,w,h,0,null,8,1,4,1,.3f);
+        check(originalCount==0&&Arrays.equals(rawNatural,change),
+            "raw enhanced Style skips all unnecessary mask and pixel processing");
+        byte[] rawColour=change.clone();
+        int colourCount=SceneStyleRenderer.render(base,rawColour,clean,w,h,9,null,8,1,4,1,.3f);
+        check(colourCount==0&&Arrays.equals(rawColour,change),
+            "RGB colour Style is a no-copy processed Scene fast path");
         byte[] natural=change.clone();SceneStyleRenderer.render(base,natural,clean,w,h,0,mask,8,1,4,1,.3f);
         check(Arrays.equals(natural,change),"natural enhancement leaves the selected Scene's processed pixels intact");
+        byte[] naturalCutout=change.clone();
+        SceneStyleRenderer.render(base,naturalCutout,clean,w,h,3,mask,8,1,4,1,.3f);
+        check(u(naturalCutout[4*(h/2*w+3)])==85,
+            "original motion cutout uses source RGB, not processed RGB");
         byte[] black=change.clone();SceneStyleRenderer.render(base,black,clean,w,h,4,mask,8,1,4,1,.3f);
         check(u(black[0])==0&&u(black[1])==0&&u(black[2])==0,"moving-only style blacks background exactly");
         check(u(black[4*(h/2*w+3)])>0,"moving-only style retains active foreground");
         byte[] visual=change.clone();SceneStyleRenderer.render(base,visual,clean,w,h,5,mask,8,1,4,1,.3f);
         check(u(visual[0])==0&&u(visual[4*(h/2*w+3)])==255,"motion mask is white on black");
+        byte[] learnedBG=change.clone();
+        SceneStyleRenderer.render(base,learnedBG,clean,w,h,7,mask,8,1,4,1,.3f);
+        check(u(learnedBG[0])==0&&u(learnedBG[4*(h/2*w+3)])==85,
+            "background subtraction uses the independent foreground mask");
         byte[] split=change.clone();SceneStyleRenderer.render(base,split,clean,w,h,17,mask,8,1,4,1,.3f);
         check(u(split[4*(h/2*w+3)])==85,"before/after style shows unprocessed left side");
         check(u(split[4*(h/2*w+4)+2])==170,"before/after style shows enhanced right side");
+        byte[] negative=change.clone();SceneStyleRenderer.render(base,negative,clean,w,h,10,null,8,1,4,1,.3f);
+        check(u(negative[4*(h/2*w+3)])==182,"signed colour residual is centred on grey");
         byte[] diff=change.clone();SceneStyleRenderer.render(base,diff,clean,w,h,10,mask,8,1,4,1,.3f);
         check(u(diff[0])==128,"unchanged pixel in signed colour residual is neutral grey");
         // Distinguish the illustrative Edge Vision from the actual motion mask:

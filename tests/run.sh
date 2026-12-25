@@ -14,3 +14,4 @@ bash tests/check_ui.sh
 python3 tests/check_assets.py
 python3 tests/check_stable_layout.py
 python3 tests/check_scene_style.py
+python3 tests/check_camera_and_render.py

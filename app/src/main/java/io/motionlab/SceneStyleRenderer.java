@@ -34,7 +34,41 @@ final class SceneStyleRenderer {
             throw new IllegalArgumentException("Scene/style frame dimensions");
         if(SceneStyleCatalog.needsForeground(style)&&(foreground==null||foreground.length<n))
             throw new IllegalArgumentException("Scene/style foreground unavailable");
+        // Fast paths for simple outputs: no gradient, exponentials or RGB residual
+        // measurements when the look only needs a copy or foreground alpha.
+        if(style==0||style==9)return 0;
+        if(style==17){
+            for(int y=0;y<h;y++)System.arraycopy(original,4*y*w,amplified,4*y*w,4*(w/2));
+            return 0;
+        }
+        if(style==3||style==4||style==5||style==7||style==13){
+            int visible=0;
+            for(int i=0;i<n;i++){
+                int p=i*4;
+                float matte=clamp(foreground[i],0,1);
+                if(matte>.1f)visible++;
+                if(style==5){
+                    int grey=u8(matte*255);
+                    amplified[p]=amplified[p+1]=amplified[p+2]=(byte)grey;
+                }else{
+                    byte[] src=(style==3||style==7)?original:amplified;
+                    for(int c=0;c<3;c++)amplified[p+c]=(byte)u8(channel(src[p+c])*matte);
+                }
+                amplified[p+3]=(byte)255;
+            }
+            return visible;
+        }
+        if(style==10){
+            for(int p=0;p<n*4;p+=4){
+                for(int c=0;c<3;c++){
+                    amplified[p+c]=(byte)u8(128+channel(amplified[p+c])-channel(original[p+c]));
+                }
+                amplified[p+3]=(byte)255;
+            }
+            return 0;
+        }
         float alpha=clamp(opacity,0,1),shadow=1-clamp(dim,0,1);
+        boolean requiresEdges=style==1||style==8||style==12||style==14||style==15;
         int detected=0;float[] color=new float[3]; // reused per-pixel; no allocations per pixel
         for(int y=0;y<h;y++)for(int x=0;x<w;x++){
             int i=y*w+x,p=i*4;
@@ -45,7 +79,8 @@ final class SceneStyleRenderer {
             float dC=Math.max(Math.abs(dr-dY),Math.max(Math.abs(dg-dY),Math.abs(db-dY)));
             float magnitude=Math.max(Math.abs(dY),dC);
             float signed=Math.abs(dY)>=dC*.3f?dY:(Math.abs(dr)>=Math.abs(db)?dr:db);
-            float edgeGate=clamp(edge(clean,w,h,x,y)/Math.max(.5f,edgeFloor),0,1);
+            float edgeGate=requiresEdges?
+                clamp(edge(clean,w,h,x,y)/Math.max(.5f,edgeFloor),0,1):1;
             float strength=activity(magnitude,threshold,sensitivity);
             float matte=foreground==null?0:clamp(foreground[i],0,1);
             float rr=R,gg=G,bb=B;
@@ -93,7 +128,7 @@ final class SceneStyleRenderer {
             }
             // 0 and 9: unmodified enhanced image.
             amplified[p]=(byte)u8(rr);amplified[p+1]=(byte)u8(gg);amplified[p+2]=(byte)u8(bb);amplified[p+3]=(byte)255;
-            if(style==5||SceneStyleCatalog.needsForeground(style)){if(matte>.1f)detected++;}
+            if(SceneStyleCatalog.needsForeground(style)){if(matte>.1f)detected++;}
             else if(strength>.1f)detected++;
         }
         return detected;

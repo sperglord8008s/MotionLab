@@ -7,6 +7,11 @@ import android.graphics.Bitmap;
 import android.media.MediaMetadataRetriever;
 import android.net.Uri;
 import android.os.Bundle;
+import android.hardware.camera2.CaptureRequest;
+import android.hardware.camera2.CameraCharacteristics;
+import androidx.camera.camera2.interop.Camera2CameraControl;
+import androidx.camera.camera2.interop.Camera2CameraInfo;
+import androidx.camera.camera2.interop.CaptureRequestOptions;
 import android.text.TextUtils;
 import android.text.Editable;
 import android.text.TextWatcher;
@@ -41,7 +46,10 @@ public class MainActivity extends ComponentActivity {
         final byte[] pixels; final int w,h,rotation,token; final long ns;
         Packet(byte[] p,int w,int h,int r,int token,long ns){pixels=p;this.w=w;this.h=h;rotation=r;this.token=token;this.ns=ns;}
     }
-    ProcessCameraProvider provider; ImageView image; TextView diagnostics, selectionLabel;
+    ProcessCameraProvider provider; androidx.camera.core.Camera boundCamera;
+    boolean aeLockSupported=false,awbLockSupported=false;
+    volatile String cameraLockStatus="Camera AE/AWB: auto";
+    ImageView image; TextView diagnostics, selectionLabel;
     LinearLayout controls, tabBar, activeGroup; ScrollView scroll; Bitmap lastImage;
     final Button[] tabButtons=new Button[3];
     final ArrayList<LinearLayout> expertSections=new ArrayList<>();
@@ -67,7 +75,7 @@ public class MainActivity extends ComponentActivity {
         masthead.addView(brandIcon,new LinearLayout.LayoutParams(dp(42),dp(42)));
         LinearLayout brandCopy=new LinearLayout(this);brandCopy.setPadding(dp(8),0,0,0);
         brandCopy.setOrientation(LinearLayout.VERTICAL);masthead.addView(brandCopy,new LinearLayout.LayoutParams(0,-2,1));
-        TextView title=label("MotionLab  ·  v0.2.9",19);title.setTypeface(null,Typeface.BOLD);
+        TextView title=label("MotionLab  ·  v0.3.0",19);title.setTypeface(null,Typeface.BOLD);
         title.setTextColor(0xfff3f9fc);brandCopy.addView(title);
         TextView strap=label("Motion  /  Colour  /  Isolation",11);strap.setTextColor(0xff8fe4dc);brandCopy.addView(strap);
         TextView about=label("ⓘ",25);about.setContentDescription("About and licenses");
@@ -414,7 +422,8 @@ public class MainActivity extends ComponentActivity {
             SceneStyleCatalog.style(id);
             if(!cfg.sceneStyle)applyScene(0,false);
             cfg.styleId=id;selectedShowcase=-1;
-            if(id==6&&cfg.isolationHold<.45f)cfg.isolationHold=.55f;
+            // Motion Trails applies its minimum hold only in the render pipeline,
+            // without silently rewriting a shared Scene or saved setting.
             activeProfileTitle="Scene + Style";
             showTab(0);
             Toast.makeText(this,"Style: "+SceneStyleCatalog.style(id).name,Toast.LENGTH_SHORT).show();
@@ -471,6 +480,16 @@ public class MainActivity extends ComponentActivity {
         LinearLayout camera=new LinearLayout(this);target().addView(camera);
         button(camera,"Flip camera",()->{front=!front;paused=false;startCamera();});
         button(camera,"480p / 720p",()->{resolution=resolution==640?1280:640;startCamera();});
+        target().addView(label("Camera colour/exposure stability — optional hardware locks",14));
+        toggle("Live AE (exposure) lock",cfg.cameraAeLock,b->setCameraLock(true,b),
+            "Freeze camera auto-exposure at its current metered level. Wait for proper exposure before locking; works only on cameras reporting support. Disable to resume AE.");
+        toggle("Live AWB (white balance) lock",cfg.cameraAwbLock,b->setCameraLock(false,b),
+            "Freeze the current auto white-balance transform for colour amplification. Device support varies. Does not affect imported files.");
+        button(camera,"Camera lock details",()->info(
+            "AE lock: "+(aeLockSupported?"supported":"not reported")+
+            "\nAWB lock: "+(awbLockSupported?"supported":"not reported")+
+            "\n"+cameraLockStatus+
+            "\nNote: CameraX drivers can ignore or override Camera2 interop options."));
         LinearLayout recordingRow=new LinearLayout(this);target().addView(recordingRow);
         button(recordingRow,"Record / Stop",this::toggleRecording);
         button(recordingRow,"Reset processing",()->{cfg.generation++;});
@@ -510,6 +529,10 @@ public class MainActivity extends ComponentActivity {
         button(row,"Flip camera",()->{front=!front;paused=false;startCamera();});button(row,"480p / 720p",()->{resolution=resolution==640?1280:640;startCamera();});button(row,"Save PNG",this::saveImage);
         LinearLayout p=new LinearLayout(this);target().addView(p);button(p,"Presets",this::choosePreset);button(p,"Profiles",this::profileMenu);button(p,"Record / Stop",this::toggleRecording);
         LinearLayout ex=new LinearLayout(this);target().addView(ex);button(ex,"Process & export video",()->pickVideo(true));button(ex,"Save last MP4",this::savePendingVideo);
+        toggle("Live AE (exposure) lock",cfg.cameraAeLock,b->setCameraLock(true,b),
+            "Hardware Camera2 AE lock for colour repeatability. Current exposure freezes only when supported and live camera bound.");
+        toggle("Live AWB (white balance) lock",cfg.cameraAwbLock,b->setCameraLock(false,b),
+            "Hardware Camera2 AWB lock. Critical for chrominance experiments, but changes from lighting may still remain.");
         section("02  Performance","GPU, threading and rigid-fit iterations",false);
         spinner("Compute backend",new String[]{"Auto — GPU compute with CPU fallback","CPU only"},cfg.backend,i->cfg.backend=i);
         slider("CPU threads",1,16,cfg.threads,1,v->cfg.threads=(int)v,"OpenCV thread limit and parallel phase row workers. Use eight on an eight-core phone; more can reduce throughput.");
@@ -609,7 +632,9 @@ public class MainActivity extends ComponentActivity {
     JSONObject currentProfile(String name)throws Exception{return Profiles.save(cfg,liveSize,name);}
     void applyProfile(JSONObject p)throws Exception{
         if(recording!=null)throw new IllegalStateException("Stop video export before changing profiles");
-        liveSize=Profiles.apply(p,cfg);selectedShowcase=-1;activeProfileTitle=p.optString("name","Imported profile");showTab(activeTab);Toast.makeText(this,p.optString("name","Profile")+" loaded",Toast.LENGTH_SHORT).show();
+        liveSize=Profiles.apply(p,cfg);selectedShowcase=-1;
+        activeProfileTitle=p.optString("name","Imported profile");showTab(activeTab);
+        if(boundCamera!=null)applyCameraLocks();Toast.makeText(this,p.optString("name","Profile")+" loaded",Toast.LENGTH_SHORT).show();
     }
     void profileMenu(){
         new android.app.AlertDialog.Builder(this).setTitle("Settings profiles").setItems(new String[]{"Save named profile","Load named profile","Delete named profile","Export current profile (JSON)","Import profile (JSON)"},(d,i)->{
@@ -659,8 +684,58 @@ public class MainActivity extends ComponentActivity {
         });
         target().addView(s);
     }
+    /** Camera2Interop only adjusts CameraX's repeating request; no manual
+     * exposure time or colour temperature is invented. Locking is opt-in and
+     * can be refused by the selected camera.
+     */
+    @SuppressWarnings("deprecation")
+    void applyCameraLocks(){
+        final androidx.camera.core.Camera active=boundCamera;
+        if(active==null)return;
+        boolean ae=cfg.cameraAeLock&&aeLockSupported;
+        boolean awb=cfg.cameraAwbLock&&awbLockSupported;
+        if(cfg.cameraAeLock&&!aeLockSupported||cfg.cameraAwbLock&&!awbLockSupported){
+            cameraLockStatus="Camera lock unsupported: "+
+                (cfg.cameraAeLock&&!aeLockSupported?"AE ":"")+
+                (cfg.cameraAwbLock&&!awbLockSupported?"AWB":"");
+        }
+        try{
+            CaptureRequestOptions.Builder options=new CaptureRequestOptions.Builder();
+            if(aeLockSupported)options.setCaptureRequestOption(CaptureRequest.CONTROL_AE_LOCK,ae);
+            if(awbLockSupported)options.setCaptureRequestOption(CaptureRequest.CONTROL_AWB_LOCK,awb);
+            if(!aeLockSupported&&!awbLockSupported)return;
+            final com.google.common.util.concurrent.ListenableFuture<Void> result=
+                Camera2CameraControl.from(active.getCameraControl()).setCaptureRequestOptions(options.build());
+            result.addListener(()->{
+                try{
+                    result.get();
+                    if(boundCamera==active){
+                        cameraLockStatus="Camera AE: "+(cfg.cameraAeLock?
+                            (aeLockSupported?"lock request applied":"unsupported"):"auto")+
+                            " / AWB: "+(cfg.cameraAwbLock?
+                            (awbLockSupported?"lock request applied":"unsupported"):"auto");
+                    }
+                }catch(Exception ex){
+                    if(boundCamera==active){
+                        cameraLockStatus="Camera lock request failed: "+ex.getClass().getSimpleName();
+                        android.util.Log.w("MotionLab",cameraLockStatus,ex);
+                    }
+                }
+            },ContextCompat.getMainExecutor(this));
+        }catch(Exception ex){
+            cameraLockStatus="Camera lock not available: "+ex.getClass().getSimpleName();
+            android.util.Log.w("MotionLab",cameraLockStatus,ex);
+        }
+    }
+    void setCameraLock(boolean exposure,boolean enabled){
+        if(exposure)cfg.cameraAeLock=enabled;else cfg.cameraAwbLock=enabled;
+        if(fileMode||boundCamera==null){
+            cameraLockStatus="Camera locks apply only to a live camera source";
+        }else applyCameraLocks();
+    }
     void startCamera(){if(!initialized)return;if(checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.CAMERA},10);return;}
-        stopRecording();fileMode=false;int token=++source;latest.set(null);cfg.generation++;setDiagnostics("Starting camera…");
+        stopRecording();fileMode=false;boundCamera=null;cameraLockStatus="Camera initializing";
+        int token=++source;latest.set(null);cfg.generation++;setDiagnostics("Starting camera…");
         com.google.common.util.concurrent.ListenableFuture<ProcessCameraProvider> future=ProcessCameraProvider.getInstance(this);
         future.addListener(()->{try{if(token!=source)return;provider=future.get();provider.unbindAll();ImageAnalysis.Builder builder=new ImageAnalysis.Builder().setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888).setTargetResolution(new Size(resolution,resolution==640?480:720));
             ImageAnalysis analysis=builder.build();analysis.setAnalyzer(acquisition,frame->{
@@ -673,7 +748,25 @@ public class MainActivity extends ComponentActivity {
                     scheduleLatest();
                 }catch(Exception e){failure(e,token);}finally{frame.close();}
             });
-            provider.bindToLifecycle(this,front?CameraSelector.DEFAULT_FRONT_CAMERA:CameraSelector.DEFAULT_BACK_CAMERA,analysis);
+            boundCamera=provider.bindToLifecycle(this,
+                front?CameraSelector.DEFAULT_FRONT_CAMERA:CameraSelector.DEFAULT_BACK_CAMERA,analysis);
+            try{
+                Camera2CameraInfo info=Camera2CameraInfo.from(boundCamera.getCameraInfo());
+                aeLockSupported=Boolean.TRUE.equals(
+                    info.getCameraCharacteristic(CameraCharacteristics.CONTROL_AE_LOCK_AVAILABLE));
+                awbLockSupported=Boolean.TRUE.equals(
+                    info.getCameraCharacteristic(CameraCharacteristics.CONTROL_AWB_LOCK_AVAILABLE));
+            }catch(RuntimeException ex){
+                aeLockSupported=awbLockSupported=false;
+                android.util.Log.w("MotionLab","Could not query AE/AWB lock capabilities",ex);
+            }
+            // Give automatic metering a brief opportunity to settle before a
+            // saved AE/AWB lock request is reapplied after camera switch/start.
+            cameraLockStatus="Camera AE/AWB: auto (metering)";
+            final androidx.camera.core.Camera startedCamera=boundCamera;
+            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(()->{
+                if(token==source&&startedCamera==boundCamera&&!fileMode)applyCameraLocks();
+            },1200);
         }catch(Exception e){failure(e,token);}},ContextCompat.getMainExecutor(this));
     }
     // Acquire promptly on a separate thread. One-slot mailbox drops obsolete frames, never queues them.
@@ -710,12 +803,13 @@ public class MainActivity extends ComponentActivity {
             else if(req==25&&pendingVideo!=null){File file=pendingVideo;new Thread(()->{try(InputStream in=new FileInputStream(file);OutputStream out=getContentResolver().openOutputStream(uri)){if(out==null)throw new IOException("Cannot open MP4 output");byte[] buf=new byte[262144];int n;while((n=in.read(buf))!=-1)out.write(buf,0,n);runOnUiThread(()->{if(pendingVideo==file){pendingVideo=null;file.delete();}Toast.makeText(this,"MP4 saved",Toast.LENGTH_SHORT).show();});}catch(Exception e){failure(e,source);}},"MotionLab-save").start();}
         }catch(Exception e){failure(e,source);}
     }
-    void openVideo(Uri uri,boolean export){if(!initialized)return;if(export&&!beginRecording(true))return;fileMode=true;int token=++source;latest.set(null);paused=false;cfg.generation++;if(provider!=null)provider.unbindAll();setDiagnostics("Decoding local file…");worker.execute(()->{MediaMetadataRetriever r=new MediaMetadataRetriever();try{r.setDataSource(this,uri);String count=r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_FRAME_COUNT),dur=r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);int frames=Integer.parseInt(count);double seconds=Double.parseDouble(dur)/1000;double rate=frames/seconds;if(rate<=0||!Double.isFinite(rate))throw new IllegalArgumentException("Missing video frame timing");
+    void openVideo(Uri uri,boolean export){if(!initialized)return;if(export&&!beginRecording(true))return;fileMode=true;int token=++source;latest.set(null);paused=false;cfg.generation++;if(provider!=null)provider.unbindAll();boundCamera=null;
+    cameraLockStatus="Local file: camera lock N/A";setDiagnostics("Decoding local file…");worker.execute(()->{MediaMetadataRetriever r=new MediaMetadataRetriever();try{r.setDataSource(this,uri);String count=r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_FRAME_COUNT),dur=r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);int frames=Integer.parseInt(count);double seconds=Double.parseDouble(dur)/1000;double rate=frames/seconds;if(rate<=0||!Double.isFinite(rate))throw new IllegalArgumentException("Missing video frame timing");
         for(int index=0;index<frames&&token==source;index++){while(paused&&token==source)Thread.sleep(80);if(token!=source)break;long wall=System.nanoTime();Bitmap b=r.getFrameAtIndex(index);if(b==null)throw new IllegalStateException("Decode failed at "+index);int w=b.getWidth(),h=b.getHeight();float s=cfg.block>0||liveSize==0?1:Math.min(1,(float)liveSize/Math.max(w,h));if(s<1){Bitmap scaled=Bitmap.createScaledBitmap(b,Math.max(32,Math.round(w*s)),Math.max(32,Math.round(h*s)),true);if(scaled!=b)b.recycle();b=scaled;}Mat m=new Mat();try{Utils.bitmapToMat(b,m);long ns=Math.round((index+1)*1e9/rate);show(engine.process(m,ns),token,ns);}finally{m.release();b.recycle();}long delay=Math.round(1000/rate)-(System.nanoTime()-wall)/1_000_000;if(!export&&delay>0)Thread.sleep(delay);}
         if(token==source)runOnUiThread(()->setDiagnostics(fullDiagnostics+" • end of file (nominal CFR timing)"));
     }catch(Exception e){failure(e,token);}finally{if(token==source)stopRecording();try{r.release();}catch(Exception ignored){}}});}
-    void show(Engine.Result r,int token,long ns){VideoExport x=recording;if(x!=null&&token==source)x.offer(r.bitmap,ns);long now=System.nanoTime();if(lastWall!=0){double f=1e9/(now-lastWall);renderFps=renderFps==0?f:renderFps*.9+f*.1;}lastWall=now;String extra=String.format(Locale.US," • %.1f processing fps",renderFps);if(android.os.Build.VERSION.SDK_INT>=29){android.os.PowerManager pm=(android.os.PowerManager)getSystemService(POWER_SERVICE);if(pm!=null)extra+=" • thermal "+pm.getCurrentThermalStatus();}final String report=extra;if(!displayPending.compareAndSet(false,true)){r.bitmap.recycle();return;}runOnUiThread(()->{try{if(token!=source||isDestroyed()){r.bitmap.recycle();return;}lastImage=r.bitmap;image.setImageBitmap(r.bitmap);setDiagnostics(r.diagnostic+report+exportStatus);}finally{displayPending.set(false);}});}
+    void show(Engine.Result r,int token,long ns){VideoExport x=recording;if(x!=null&&token==source)x.offer(r.bitmap,ns);long now=System.nanoTime();if(lastWall!=0){double f=1e9/(now-lastWall);renderFps=renderFps==0?f:renderFps*.9+f*.1;}lastWall=now;String extra=String.format(Locale.US," • %.1f processing fps",renderFps);if(android.os.Build.VERSION.SDK_INT>=29){android.os.PowerManager pm=(android.os.PowerManager)getSystemService(POWER_SERVICE);if(pm!=null)extra+=" • thermal "+pm.getCurrentThermalStatus();}final String report=extra;if(!displayPending.compareAndSet(false,true)){r.bitmap.recycle();return;}runOnUiThread(()->{try{if(token!=source||isDestroyed()){r.bitmap.recycle();return;}lastImage=r.bitmap;image.setImageBitmap(r.bitmap);setDiagnostics(r.diagnostic+report+" • "+cameraLockStatus+exportStatus);}finally{displayPending.set(false);}});}
     void failure(Exception e,int token){android.util.Log.e("MotionLab","Processing",e);runOnUiThread(()->{if(token==source)setDiagnostics(e.getClass().getSimpleName()+": "+e.getMessage());});}
     void saveImage(){if(lastImage==null)return;if(pendingPng!=null)pendingPng.recycle();pendingPng=lastImage.copy(Bitmap.Config.ARGB_8888,false);Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.setType("image/png");i.addCategory(Intent.CATEGORY_OPENABLE);i.putExtra(Intent.EXTRA_TITLE,"motionlab.png");startActivityForResult(i,21);}
-    @Override protected void onDestroy(){++source;latest.set(null);if(provider!=null)provider.unbindAll();acquisition.shutdown();stopRecording();worker.execute(engine::close);worker.shutdown();if(pendingVideo!=null)pendingVideo.delete();if(pendingPng!=null)pendingPng.recycle();super.onDestroy();}
+    @Override protected void onDestroy(){++source;latest.set(null);boundCamera=null;if(provider!=null)provider.unbindAll();acquisition.shutdown();stopRecording();worker.execute(engine::close);worker.shutdown();if(pendingVideo!=null)pendingVideo.delete();if(pendingPng!=null)pendingPng.recycle();super.onDestroy();}
 }

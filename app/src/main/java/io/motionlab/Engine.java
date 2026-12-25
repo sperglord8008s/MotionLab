@@ -10,6 +10,8 @@ import java.util.*;
 final class Engine {
     static final class Config {
         volatile boolean stab=true, denoise=true, phase=true, reliability=true, smooth=true, mono=false;
+        // Camera2 lock requests are opt-in; an unsupported device remains in auto.
+        volatile boolean cameraAeLock=false,cameraAwbLock=false;
         // Separate axes: Scene chooses signal engine, Style chooses output rendering.
         // Legacy technical profiles are unchanged while sceneStyle=false.
         volatile boolean sceneStyle=false;
@@ -31,7 +33,7 @@ final class Engine {
         final Bitmap bitmap; final String diagnostic;
         Result(Bitmap b,String d){bitmap=b;diagnostic=d;}
     }
-    final Config cfg; final Signal.Temporal temporal=new Signal.Temporal(); final DetectionVisual detector=new DetectionVisual(); final Memad memad=new Memad(); final MotionIsolation isolator=new MotionIsolation(); final EulerianColor eulerian=new EulerianColor(); boolean eulerianActive=false;
+    final Config cfg; final Signal.Temporal temporal=new Signal.Temporal(); final DetectionVisual detector=new DetectionVisual(); final Memad memad=new Memad(); final MotionIsolation isolator=new MotionIsolation(); final EulerianColor eulerian=new EulerianColor(); boolean eulerianActive=false, foregroundActive=false;
     Mat anchor, fit; Signal.Phase[] phases; final Signal.FrameClock clock=new Signal.FrameClock(); int generation=-1, width=0,height=0, historyFrames=0, resets=0;
     double fps=0,cc=1,dx=0,dy=0,angle=0; String status="", resetReason="startup";
     GpuPhase gpu; boolean gpuFailed=false; String gpuFailure="", backendName="CPU";
@@ -54,12 +56,12 @@ final class Engine {
         resetHistory();backendName="CPU ×"+appliedThreads+" [GPU fallback]";
     }
     void close(){reset();if(gpu!=null){gpu.close();gpu=null;}if(pool!=null){pool.shutdown();pool=null;}}
-    void resetHistory(){temporal.reset();detector.reset();memad.reset();isolator.reset();eulerian.reset();eulerianActive=false;phases=null;if(gpu!=null)gpu.clear();historyFrames=0;resets++;}
+    void resetHistory(){temporal.reset();detector.reset();memad.reset();isolator.reset();eulerian.reset();eulerianActive=false;foregroundActive=false;phases=null;if(gpu!=null)gpu.clear();historyFrames=0;resets++;}
     void reset(){if(anchor!=null)anchor.release();if(fit!=null)fit.release();anchor=fit=null;clock.reset();fps=0;resetHistory();}
     static Mat keep(ArrayList<Mat> list,Mat m){list.add(m);return m;}
     Result process(Mat input,long ns){
         ArrayList<Mat> mem=new ArrayList<>();
-        long started=System.nanoTime(), t0=started, tReg=0,tPhase=0;
+        long started=System.nanoTime(), t0=started, tReg=0,tPhase=0,tMask=0,tStyle=0;
         try {
             setupCompute();
             int w=input.cols(),h=input.rows(); if(w<32||h<32)throw new IllegalArgumentException("Frame too small");
@@ -124,9 +126,21 @@ final class Engine {
                 historyFrames++;
             }else {if(historyFrames>0){if(gpu!=null)gpu.clear();phases=null;historyFrames=0;}}
             tPhase=System.nanoTime()-t0;
-            int mode=cfg.view;float[] modified=new float[aw*ah];out.get(0,0,modified);
-            Mat baseGray=keep(mem,new Mat()),output=keep(mem,new Mat(ah,aw,CvType.CV_8UC4));Imgproc.cvtColor(rgb,baseGray,Imgproc.COLOR_RGBA2GRAY);
-            byte[] rgba=new byte[aw*ah*4],base=new byte[aw*ah];rgb.get(0,0,rgba);baseGray.get(0,0,base);
+            int mode=cfg.view;
+            // Only allocate/read the phase reconstruction and legacy greyscale
+            // buffers when the selected output actually consumes them.
+            boolean needsModified=(composer&&cfg.sceneEngine==SceneStyleCatalog.PHASE)||
+                (!composer&&(mode<=8||mode==MotionIsolation.PHASE));
+            float[] modified=null;
+            if(needsModified){modified=new float[aw*ah];out.get(0,0,modified);}
+            Mat output=keep(mem,new Mat(ah,aw,CvType.CV_8UC4));
+            byte[] rgba=new byte[aw*ah*4];rgb.get(0,0,rgba);
+            byte[] base=null;
+            if(!composer&&mode<DetectionVisual.CHROMA){
+                Mat baseGray=keep(mem,new Mat());
+                Imgproc.cvtColor(rgb,baseGray,Imgproc.COLOR_RGBA2GRAY);
+                base=new byte[aw*ah];baseGray.get(0,0,base);
+            }
             int activity=0;float colourEnergy=0;
             boolean eulerianMode=!composer&&mode>=EulerianColor.ENHANCED&&mode<=EulerianColor.ISOLATED;
             boolean eulerianNeeded=eulerianMode||
@@ -134,7 +148,7 @@ final class Engine {
             if(!eulerianNeeded&&eulerianActive){eulerian.reset();eulerianActive=false;}
             if(composer){
                 int engine=cfg.sceneEngine,style=cfg.styleId;
-                byte[] original=rgba.clone();
+                byte[] original=style==0||style==9?rgba:rgba.clone();
                 if(engine==SceneStyleCatalog.PHASE){
                     for(int i=0;i<aw*ah;i++){
                         int j=i*4;float delta=modified[i]-clean[i];
@@ -149,19 +163,32 @@ final class Engine {
                     memad.process(rgba,aw,ah,cfg.memadWindow,cfg.memadGain,1f,
                         cfg.memadChannels,false,cfg.denoise,cfg.dn,cfg.noise,dt,cfg.detectThreshold);
                 }else throw new IllegalArgumentException("Unknown Scene engine");
-                // Feed the foreground model with the original stabilized scene on
-                // EVERY frame, regardless of Style. This keeps the Scene unchanged
-                // and avoids re-anchoring when the visual treatment is switched.
-                int method=SceneStyleCatalog.adaptiveBackground(style)?
-                        MotionIsolation.BACKGROUND:cfg.isolationMethod;
-                activity=isolator.detect(original,clean,aw,ah,dt,method,
-                    cfg.isolationThreshold,cfg.isolationSoftness,
-                    cfg.isolationLearnSeconds,cfg.isolationHold,
-                    cfg.isolationSupport,cfg.isolationChroma);
-                activity=isolator.refine(cfg.isolationMinArea,cfg.isolationHoleArea);
-                activity=SceneStyleRenderer.render(original,rgba,clean,aw,ah,style,isolator.mask,
+                // Mask detection is the most expensive display-stage operation.
+                // Skip it for styles that do not use foreground pixels. Returning
+                // to a masked style warms a new reference WITHOUT restarting the
+                // phase / MEMAD / Eulerian Scene histories.
+                boolean maskNeeded=SceneStyleCatalog.needsForeground(style);
+                if(maskNeeded){
+                    if(!foregroundActive){isolator.reset();foregroundActive=true;}
+                    long maskStart=System.nanoTime();
+                    int method=SceneStyleCatalog.adaptiveBackground(style)?
+                            MotionIsolation.BACKGROUND:cfg.isolationMethod;
+                    float holdSeconds=style==6?Math.max(cfg.isolationHold,.55f):cfg.isolationHold;
+                    activity=isolator.detect(original,clean,aw,ah,dt,method,
+                        cfg.isolationThreshold,cfg.isolationSoftness,
+                        cfg.isolationLearnSeconds,holdSeconds,
+                        cfg.isolationSupport,cfg.isolationChroma);
+                    activity=isolator.refine(cfg.isolationMinArea,cfg.isolationHoleArea);
+                    tMask=System.nanoTime()-maskStart;
+                }else if(foregroundActive){
+                    isolator.reset();foregroundActive=false;
+                }
+                long styleStart=System.nanoTime();
+                activity=SceneStyleRenderer.render(original,rgba,clean,aw,ah,style,
+                    maskNeeded?isolator.mask:null,
                     cfg.detectGain,cfg.detectThreshold,cfg.detectEdgeFloor,
                     cfg.detectOpacity,cfg.detectBaseDim);
+                tStyle=System.nanoTime()-styleStart;
             }else if(eulerianMode){
                 if(!eulerianActive){eulerian.reset();eulerianActive=true;}
                 if(mode==EulerianColor.ISOLATED){
@@ -211,13 +238,18 @@ final class Engine {
                 }
             }
             output.put(0,0,rgba);Bitmap bm=Bitmap.createBitmap(aw,ah,Bitmap.Config.ARGB_8888);Utils.matToBitmap(output,bm);
-            return new Result(bm,String.format(Locale.US,"%s sample Hz • %d×%d • fit %s (%.2f) • x %.1f y %.1f θ %.2f°\nBand %.2f–%.2f Hz%s • phase %s • resets %d (%s)",fps>0?String.format(Locale.US,"%.1f",fps):"measuring",aw,ah,status,cc,dx,dy,angle,low,high,high<=low?" INACTIVE":high<cfg.high?" (rate limit)":"",!cfg.phase?"off":historyFrames<2?"warming/idle":Integer.toString(historyFrames),resets,resetReason)+"\n"+backendName+String.format(Locale.US," • ECC %.1f ms • MA %.1f ms • total %.1f ms",tReg/1e6,tPhase/1e6,(System.nanoTime()-started)/1e6)+(gpuFailed?" • "+gpuFailure:"")+(composer?String.format(Locale.US," • Scene %s • Style %s • foreground %.1f%% %s",
+            return new Result(bm,String.format(Locale.US,"%s sample Hz • %d×%d • fit %s (%.2f) • x %.1f y %.1f θ %.2f°\nBand %.2f–%.2f Hz%s • phase %s • resets %d (%s)",fps>0?String.format(Locale.US,"%.1f",fps):"measuring",aw,ah,status,cc,dx,dy,angle,low,high,high<=low?" INACTIVE":high<cfg.high?" (rate limit)":"",!cfg.phase?"off":historyFrames<2?"warming/idle":Integer.toString(historyFrames),resets,resetReason)+"\n"+backendName+String.format(Locale.US," • ECC %.1f ms • MA %.1f ms • total %.1f ms",tReg/1e6,tPhase/1e6,(System.nanoTime()-started)/1e6)+(gpuFailed?" • "+gpuFailure:"")+(composer?String.format(Locale.US," • Scene %s • Style %s%s%s • style %.1f ms • mask %.1f ms%s",
                     SceneStyleCatalog.engineName(cfg.sceneEngine),
                     SceneStyleCatalog.style(cfg.styleId).name,
-                    100.0*activity/(aw*ah),
+                    SceneStyleCatalog.needsForeground(cfg.styleId)?
+                        String.format(Locale.US," • mask %.1f%%",100.0*activity/(aw*ah)):
+                        " • mask bypassed",
                     cfg.sceneEngine==SceneStyleCatalog.EULERIAN?
-                        String.format(Locale.US," YUV %.2f–%.2f Hz (Δ %.2f)",
-                             cfg.eulerLow,eulerian.effectiveHigh,colourEnergy):""):
+                        String.format(Locale.US," • YUV %.2f–%.2f Hz (Δ %.2f)",
+                            cfg.eulerLow,eulerian.effectiveHigh,colourEnergy):"",
+                    tStyle/1e6,tMask/1e6,
+                    SceneStyleCatalog.needsForeground(cfg.styleId)&&isolator.frames==1?
+                        " (mask warming)":""):
                     eulerianMode?String.format(Locale.US," • Eulerian YUV %.2f–%.2f Hz%s • mean Δ RGB %.2f • warm %d%s",
                     cfg.eulerLow,eulerian.effectiveHigh,
                     eulerian.effectiveHigh<=cfg.eulerLow?" (band inactive)":"",
