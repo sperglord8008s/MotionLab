@@ -7,6 +7,7 @@ import android.graphics.Bitmap;
 import android.media.MediaMetadataRetriever;
 import android.net.Uri;
 import android.os.Bundle;
+import android.text.TextUtils;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.graphics.Typeface;
@@ -48,6 +49,7 @@ public class MainActivity extends ComponentActivity {
     final ArrayList<String> expertSectionNames=new ArrayList<>();
     int activeTab=0, selectedShowcase=-1, lastShowcase=-1;
     String activeProfileTitle="Custom settings";
+    String fullDiagnostics="Camera or local video • tap diagnostics for details";
     volatile int source=0; volatile boolean paused=false; boolean initialized=false, front=false; int resolution=640; volatile int liveSize=360;
     long lastWall=0; double renderFps=0;
     volatile VideoExport recording; volatile boolean fileMode=false; File pendingVideo; volatile String exportStatus=""; boolean buildingControls=false;
@@ -64,14 +66,14 @@ public class MainActivity extends ComponentActivity {
         masthead.addView(brandIcon,new LinearLayout.LayoutParams(dp(42),dp(42)));
         LinearLayout brandCopy=new LinearLayout(this);brandCopy.setPadding(dp(8),0,0,0);
         brandCopy.setOrientation(LinearLayout.VERTICAL);masthead.addView(brandCopy,new LinearLayout.LayoutParams(0,-2,1));
-        TextView title=label("MotionLab  ·  v0.2.7",19);title.setTypeface(null,Typeface.BOLD);
+        TextView title=label("MotionLab  ·  v0.2.8",19);title.setTypeface(null,Typeface.BOLD);
         title.setTextColor(0xfff3f9fc);brandCopy.addView(title);
         TextView strap=label("Motion  /  Colour  /  Isolation",11);strap.setTextColor(0xff8fe4dc);brandCopy.addView(strap);
         TextView about=label("ⓘ",25);about.setContentDescription("About and licenses");
         about.setPadding(dp(12),0,dp(8),0);masthead.addView(about);about.setOnClickListener(v->showLicense());
         LinearLayout bar=new LinearLayout(this);root.addView(bar);
         button(bar,"Camera",()->{paused=false;startCamera();});button(bar,"Open video",()->pickVideo(false));
-        button(bar,"Pause",()->{paused=!paused;if(!paused)cfg.generation++;diagnostics.setText(paused?"Paused":"Resuming…");});button(bar,"Reset",()->{cfg.generation++;});
+        button(bar,"Pause",()->{paused=!paused;if(!paused)cfg.generation++;setDiagnostics(paused?"Paused":"Resuming…");});button(bar,"Reset",()->{cfg.generation++;});
         image=new ImageView(this);image.setScaleType(ImageView.ScaleType.FIT_CENTER);image.setBackgroundColor(0xff000000);root.addView(image,new LinearLayout.LayoutParams(-1,0,1));
         image.setOnClickListener(v->{
             boolean show=scroll.getVisibility()!=View.VISIBLE;
@@ -79,9 +81,26 @@ public class MainActivity extends ComponentActivity {
             tabBar.setVisibility(show?View.VISIBLE:View.GONE);
             selectionLabel.setVisibility(show?View.VISIBLE:View.GONE);
         });
-        diagnostics=label("Camera or local video • tap image to hide settings",12);root.addView(diagnostics);
+        // Stable frame layout: no variable-height text can steal space from live preview.
+        diagnostics=label("Camera or local video • tap diagnostics for details",11);
+        diagnostics.setTypeface(Typeface.MONOSPACE);
+        diagnostics.setMaxLines(2);
+        diagnostics.setEllipsize(TextUtils.TruncateAt.END);
+        diagnostics.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        diagnostics.setContentDescription("Processing diagnostics. Tap to see all details.");
+        diagnostics.setOnClickListener(v->new android.app.AlertDialog.Builder(this)
+            .setTitle("Live processing diagnostics")
+            .setMessage(fullDiagnostics)
+            .setPositiveButton("Close",null).show());
+        root.addView(diagnostics,new LinearLayout.LayoutParams(-1,dp(52)));
         selectionLabel=label("Custom settings • phase magnified",12);
-        selectionLabel.setTextColor(0xff7fe2da);root.addView(selectionLabel);
+        selectionLabel.setSingleLine(true);
+        selectionLabel.setEllipsize(TextUtils.TruncateAt.END);
+        selectionLabel.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        selectionLabel.setTextColor(0xff7fe2da);
+        selectionLabel.setContentDescription("Selected processing profile. Tap to read full title.");
+        selectionLabel.setOnClickListener(v->info(selectionLabel.getText().toString()));
+        root.addView(selectionLabel,new LinearLayout.LayoutParams(-1,dp(28)));
         tabBar=new LinearLayout(this);tabBar.setOrientation(LinearLayout.HORIZONTAL);root.addView(tabBar);
         String[] pages={"SHOWCASE","ALL CONTROLS","CAPTURE"};
         for(int i=0;i<pages.length;i++){
@@ -96,7 +115,7 @@ public class MainActivity extends ComponentActivity {
         int panelHeight=Math.min(dp(360),Math.round(getResources().getDisplayMetrics().heightPixels*.43f));
         root.addView(scroll,new LinearLayout.LayoutParams(-1,panelHeight));
         showTab(0);
-        setContentView(root);root.requestApplyInsets();if(!initialized){diagnostics.setText("OpenCV initialization failed");return;}
+        setContentView(root);root.requestApplyInsets();if(!initialized){setDiagnostics("OpenCV initialization failed");return;}
     }
     int sizeIndex(int n){return n==240?0:n==360?1:n==480?2:n==720?3:4;}
 
@@ -104,6 +123,15 @@ public class MainActivity extends ComponentActivity {
     android.graphics.drawable.GradientDrawable panelDrawable(int fill,int border,int radius){
         android.graphics.drawable.GradientDrawable b=new android.graphics.drawable.GradientDrawable();
         b.setColor(fill);b.setCornerRadius(dp(radius));b.setStroke(dp(1),border);return b;
+    }
+    void setDiagnostics(String fullText){
+        fullDiagnostics=fullText;
+        String[] lines=fullText.split("\n",-1);
+        // Two fixed-height rows: live sampling/fit, then backend/processing state.
+        // Full multi-line diagnostics remain accessible by tapping the panel.
+        String first=lines.length>0?lines[0]:"";
+        String second=lines.length>1?lines[lines.length-1]:"";
+        diagnostics.setText(first+(second.isEmpty()?"":"\n"+second));
     }
     void updateSelectionLabel(){
         if(selectionLabel!=null)selectionLabel.setText(activeProfileTitle+"  •  "+ShowcaseCatalog.outputName(cfg.view));
@@ -483,7 +511,7 @@ public class MainActivity extends ComponentActivity {
         target().addView(s);
     }
     void startCamera(){if(!initialized)return;if(checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.CAMERA},10);return;}
-        stopRecording();fileMode=false;int token=++source;latest.set(null);cfg.generation++;diagnostics.setText("Starting camera…");
+        stopRecording();fileMode=false;int token=++source;latest.set(null);cfg.generation++;setDiagnostics("Starting camera…");
         com.google.common.util.concurrent.ListenableFuture<ProcessCameraProvider> future=ProcessCameraProvider.getInstance(this);
         future.addListener(()->{try{if(token!=source)return;provider=future.get();provider.unbindAll();ImageAnalysis.Builder builder=new ImageAnalysis.Builder().setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888).setTargetResolution(new Size(resolution,resolution==640?480:720));
             ImageAnalysis analysis=builder.build();analysis.setAnalyzer(acquisition,frame->{
@@ -533,12 +561,12 @@ public class MainActivity extends ComponentActivity {
             else if(req==25&&pendingVideo!=null){File file=pendingVideo;new Thread(()->{try(InputStream in=new FileInputStream(file);OutputStream out=getContentResolver().openOutputStream(uri)){if(out==null)throw new IOException("Cannot open MP4 output");byte[] buf=new byte[262144];int n;while((n=in.read(buf))!=-1)out.write(buf,0,n);runOnUiThread(()->{if(pendingVideo==file){pendingVideo=null;file.delete();}Toast.makeText(this,"MP4 saved",Toast.LENGTH_SHORT).show();});}catch(Exception e){failure(e,source);}},"MotionLab-save").start();}
         }catch(Exception e){failure(e,source);}
     }
-    void openVideo(Uri uri,boolean export){if(!initialized)return;if(export&&!beginRecording(true))return;fileMode=true;int token=++source;latest.set(null);paused=false;cfg.generation++;if(provider!=null)provider.unbindAll();diagnostics.setText("Decoding local file…");worker.execute(()->{MediaMetadataRetriever r=new MediaMetadataRetriever();try{r.setDataSource(this,uri);String count=r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_FRAME_COUNT),dur=r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);int frames=Integer.parseInt(count);double seconds=Double.parseDouble(dur)/1000;double rate=frames/seconds;if(rate<=0||!Double.isFinite(rate))throw new IllegalArgumentException("Missing video frame timing");
+    void openVideo(Uri uri,boolean export){if(!initialized)return;if(export&&!beginRecording(true))return;fileMode=true;int token=++source;latest.set(null);paused=false;cfg.generation++;if(provider!=null)provider.unbindAll();setDiagnostics("Decoding local file…");worker.execute(()->{MediaMetadataRetriever r=new MediaMetadataRetriever();try{r.setDataSource(this,uri);String count=r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_FRAME_COUNT),dur=r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);int frames=Integer.parseInt(count);double seconds=Double.parseDouble(dur)/1000;double rate=frames/seconds;if(rate<=0||!Double.isFinite(rate))throw new IllegalArgumentException("Missing video frame timing");
         for(int index=0;index<frames&&token==source;index++){while(paused&&token==source)Thread.sleep(80);if(token!=source)break;long wall=System.nanoTime();Bitmap b=r.getFrameAtIndex(index);if(b==null)throw new IllegalStateException("Decode failed at "+index);int w=b.getWidth(),h=b.getHeight();float s=cfg.block>0||liveSize==0?1:Math.min(1,(float)liveSize/Math.max(w,h));if(s<1){Bitmap scaled=Bitmap.createScaledBitmap(b,Math.max(32,Math.round(w*s)),Math.max(32,Math.round(h*s)),true);if(scaled!=b)b.recycle();b=scaled;}Mat m=new Mat();try{Utils.bitmapToMat(b,m);long ns=Math.round((index+1)*1e9/rate);show(engine.process(m,ns),token,ns);}finally{m.release();b.recycle();}long delay=Math.round(1000/rate)-(System.nanoTime()-wall)/1_000_000;if(!export&&delay>0)Thread.sleep(delay);}
-        if(token==source)runOnUiThread(()->diagnostics.append(" • end of file (nominal CFR timing)"));
+        if(token==source)runOnUiThread(()->setDiagnostics(fullDiagnostics+" • end of file (nominal CFR timing)"));
     }catch(Exception e){failure(e,token);}finally{if(token==source)stopRecording();try{r.release();}catch(Exception ignored){}}});}
-    void show(Engine.Result r,int token,long ns){VideoExport x=recording;if(x!=null&&token==source)x.offer(r.bitmap,ns);long now=System.nanoTime();if(lastWall!=0){double f=1e9/(now-lastWall);renderFps=renderFps==0?f:renderFps*.9+f*.1;}lastWall=now;String extra=String.format(Locale.US," • %.1f processing fps",renderFps);if(android.os.Build.VERSION.SDK_INT>=29){android.os.PowerManager pm=(android.os.PowerManager)getSystemService(POWER_SERVICE);if(pm!=null)extra+=" • thermal "+pm.getCurrentThermalStatus();}final String report=extra;if(!displayPending.compareAndSet(false,true)){r.bitmap.recycle();return;}runOnUiThread(()->{try{if(token!=source||isDestroyed()){r.bitmap.recycle();return;}lastImage=r.bitmap;image.setImageBitmap(r.bitmap);diagnostics.setText(r.diagnostic+report+exportStatus);}finally{displayPending.set(false);}});}
-    void failure(Exception e,int token){android.util.Log.e("MotionLab","Processing",e);runOnUiThread(()->{if(token==source)diagnostics.setText(e.getClass().getSimpleName()+": "+e.getMessage());});}
+    void show(Engine.Result r,int token,long ns){VideoExport x=recording;if(x!=null&&token==source)x.offer(r.bitmap,ns);long now=System.nanoTime();if(lastWall!=0){double f=1e9/(now-lastWall);renderFps=renderFps==0?f:renderFps*.9+f*.1;}lastWall=now;String extra=String.format(Locale.US," • %.1f processing fps",renderFps);if(android.os.Build.VERSION.SDK_INT>=29){android.os.PowerManager pm=(android.os.PowerManager)getSystemService(POWER_SERVICE);if(pm!=null)extra+=" • thermal "+pm.getCurrentThermalStatus();}final String report=extra;if(!displayPending.compareAndSet(false,true)){r.bitmap.recycle();return;}runOnUiThread(()->{try{if(token!=source||isDestroyed()){r.bitmap.recycle();return;}lastImage=r.bitmap;image.setImageBitmap(r.bitmap);setDiagnostics(r.diagnostic+report+exportStatus);}finally{displayPending.set(false);}});}
+    void failure(Exception e,int token){android.util.Log.e("MotionLab","Processing",e);runOnUiThread(()->{if(token==source)setDiagnostics(e.getClass().getSimpleName()+": "+e.getMessage());});}
     void saveImage(){if(lastImage==null)return;if(pendingPng!=null)pendingPng.recycle();pendingPng=lastImage.copy(Bitmap.Config.ARGB_8888,false);Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.setType("image/png");i.addCategory(Intent.CATEGORY_OPENABLE);i.putExtra(Intent.EXTRA_TITLE,"motionlab.png");startActivityForResult(i,21);}
     @Override protected void onDestroy(){++source;latest.set(null);if(provider!=null)provider.unbindAll();acquisition.shutdown();stopRecording();worker.execute(engine::close);worker.shutdown();if(pendingVideo!=null)pendingVideo.delete();if(pendingPng!=null)pendingPng.recycle();super.onDestroy();}
 }

@@ -123,3 +123,11 @@ Choose which signal channels to amplify: **chrominance only**, **luminance only*
 **Important limitations:** No chroma amplification is clinically or structurally diagnostic. Ambient light flicker, camera automatic white balance and exposure, video compression and rolling shutter can mimic signals. Very slow band limits require long history warm-up; high frequencies require sufficient actual sampling rate. Colour processing currently runs on the CPU in registered RGB space, not as a GPU zero-copy stage. Source-file video decoding remains nominal-CFR, not PTS-exact; high-band interpretations may be inaccurate on variable frame-rate files. The image format is 8-bit sRGB-like gamma RGB, rather than physically linear camera radiance. Spatial colour smoothing and masks can erase real microscopic structure. Validate against the original unprocessed view.
 
 **Tests:** JVM checks of static scenes, grayscale/chroma separation, temporal passband/out-of-band responses, Nyquist guard, residual neutrality, reset, and input validation; mask tests for speck removal, enclosed-hole filling and untouched image borders. Android compilation and device performance are tracked separately.
+
+## v0.2.8 — stable preview layout and full diagnostics
+
+Fixed rapid vertical resizing of the live preview when changing technical diagnostics wrap between different numbers of lines. The camera preview retains its existing weighted area, but its sibling diagnostic panel now has an explicit 52 dp height, limited to two ellipsized lines. The currently selected profile label has a fixed 28 dp height and one ellipsized line. Changes in frequency, FPS, thermal status, or backend can no longer alter these areas' measured heights and move the image.
+
+The complete untruncated real-time diagnostics still exist: tap the compact diagnostics to read the entire message in a scrollable dialog. Tap the current profile label for its full name. Camera/video statuses and processing failures also use the same stable update path. No processing, full expert controls or recording/export options were removed.
+
+Automated checks verify fixed heights, wrapped/ellipsized limits, detailed-diagnostics access and absence of uncontrolled diagnostic updates. On-device resizing and orientation behavior still need verification.

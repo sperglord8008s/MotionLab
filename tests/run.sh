@@ -11,3 +11,4 @@ java -cp "$d" io.motionlab.ShowcaseCatalogTest
 java -cp "$d" io.motionlab.EulerianColorTest
 bash tests/check_ui.sh
 python3 tests/check_assets.py
+python3 tests/check_stable_layout.py
