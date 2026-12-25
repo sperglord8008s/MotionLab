@@ -59,3 +59,24 @@ Display modes: (9) **MEMAD RGB** as in the reference paper and (10) **MEMAD sign
 Order: optional original-grid deblock -> whole-frame rigid registration -> motion-gated RGB temporal denoise (if enabled) -> MEMAD RGB differencing -> preview/PNG/MP4 export. Denoising can suppress true weak motion and is **off** in the two added MEMAD presets. Stabilization is also independent and may suppress global subject movement.
 
 A fixed-size ring of previous frames is maintained; the original diagnostic multiframe reference is not copied. Window sizes 1..12. The source is offline, no telemetry. Tests cover published RGB formula, independent channels, stationary input, chroma-only, signed difference, history-reset and ring bounds. No device performance benchmark yet.
+
+## v0.2.4 — live motion isolation and adaptive background masks
+
+New output modes on both live camera and local file inputs; PNG/MP4 capture the selected view:
+- **Motion-only / original** (11): stationary pixels precisely black; detected moving pixels retain their RGB values.
+- **Motion-only / MEMAD enhanced** (12): stationary pixels black; detected moving regions receive the independent MEMAD channel amplification.
+- **Motion segmentation / mask** (13): black/white diagnostic mask, recommended first when tuning.
+- **Motion-only / phase amplified** (14): phase magnifier operates normally, then only locally active pixels are composited over black.
+
+These are genuinely masked outputs, not merely darkened ordinary images. The same detector feeds every mode.
+
+Methods (user selectable):
+- **Temporal only (default):** frame-to-frame luminance and RGB chromatic change, with a robust global median-luminance correction. A subject that comes to rest disappears once optional hold time expires.
+- **Adaptive background:** a slowly learned per-pixel background model, with foreground learning gated so moving objects do not immediately erase themselves. An object can remain visible after stopping because it still differs from the background.
+- **Intersection:** requires both temporal activity and background discrepancy; more selective but can miss weak movement.
+
+The process runs after existing rigid global registration and optional temporal luma denoising. Controls: sensitivity threshold, mask feather, background learning time, trail half-life, chroma sensitivity, 3x3 spatial support, opacity and detection method. Settings are JSON-profile compatible; five presets added. Profiles can be used for both live capture and imported-video processing.
+
+**Limitations:** segmentation is not a calibrated displacement measurement. Rolling shutter, parallax, inaccurate registration, auto-exposure/white-balance shifts, reflections, shadows and low-light sensor noise can create apparent movement. The median brightness correction only compensates near-uniform global intensity change. Very slow motion may be missed by temporal detection; use the background method when relevant. All detection is at the actual processing resolution. The first frame establishes the reference and is normally black. The foreground mask is computed on the CPU, even with the GPU phase backend enabled.
+
+The implementation is original project code under AGPL-3.0-only, with no proprietary code or assets.

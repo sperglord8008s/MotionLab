@@ -11,6 +11,9 @@ final class Engine {
     static final class Config {
         volatile boolean stab=true, denoise=true, phase=true, reliability=true, smooth=true, mono=false;
         volatile float gain=12, low=.4f, high=4, noise=3, dn=.25f, block=0, blockThreshold=12, phaseLimit=1.0f, crop=.10f;
+        volatile float isolationThreshold=7, isolationSoftness=10, isolationLearnSeconds=12,
+                       isolationHold=.16f, isolationChroma=.4f,isolationOpacity=1;
+        volatile int isolationMethod=0,isolationSupport=2;
         volatile float memadGain=4.27f, memadBackground=.54f;
         volatile int memadWindow=5,memadChannels=0;
         volatile float detectThreshold=2.5f, detectGain=6, detectHold=.16f,
@@ -21,7 +24,7 @@ final class Engine {
         final Bitmap bitmap; final String diagnostic;
         Result(Bitmap b,String d){bitmap=b;diagnostic=d;}
     }
-    final Config cfg; final Signal.Temporal temporal=new Signal.Temporal(); final DetectionVisual detector=new DetectionVisual(); final Memad memad=new Memad();
+    final Config cfg; final Signal.Temporal temporal=new Signal.Temporal(); final DetectionVisual detector=new DetectionVisual(); final Memad memad=new Memad(); final MotionIsolation isolator=new MotionIsolation();
     Mat anchor, fit; Signal.Phase[] phases; final Signal.FrameClock clock=new Signal.FrameClock(); int generation=-1, width=0,height=0, historyFrames=0, resets=0;
     double fps=0,cc=1,dx=0,dy=0,angle=0; String status="", resetReason="startup";
     GpuPhase gpu; boolean gpuFailed=false; String gpuFailure="", backendName="CPU";
@@ -44,7 +47,7 @@ final class Engine {
         resetHistory();backendName="CPU ×"+appliedThreads+" [GPU fallback]";
     }
     void close(){reset();if(gpu!=null){gpu.close();gpu=null;}if(pool!=null){pool.shutdown();pool=null;}}
-    void resetHistory(){temporal.reset();detector.reset();memad.reset();phases=null;if(gpu!=null)gpu.clear();historyFrames=0;resets++;}
+    void resetHistory(){temporal.reset();detector.reset();memad.reset();isolator.reset();phases=null;if(gpu!=null)gpu.clear();historyFrames=0;resets++;}
     void reset(){if(anchor!=null)anchor.release();if(fit!=null)fit.release();anchor=fit=null;clock.reset();fps=0;resetHistory();}
     static Mat keep(ArrayList<Mat> list,Mat m){list.add(m);return m;}
     Result process(Mat input,long ns){
@@ -90,7 +93,7 @@ final class Engine {
             Mat y=keep(mem,new Mat(ah,aw,CvType.CV_32F));y.put(0,0,clean);Mat out=y;
             t0=System.nanoTime();
             float high=clock.upper(cfg.high),low=cfg.low;
-            if(cfg.phase&&high>low&&cfg.view<9){
+            if(cfg.phase&&high>low&&(cfg.view<9||cfg.view==MotionIsolation.PHASE)){
                 int n=cfg.levels; ArrayList<Mat> bands=new ArrayList<>();Mat cur=y;
                 for(int j=0;j<n&&cur.cols()>=16&&cur.rows()>=16;j++){
                     Mat down=keep(mem,new Mat()),up=keep(mem,new Mat()),band=keep(mem,new Mat());Imgproc.pyrDown(cur,down);Imgproc.pyrUp(down,up,cur.size());Core.subtract(cur,up,band);bands.add(band);cur=down;
@@ -115,7 +118,23 @@ final class Engine {
             Mat baseGray=keep(mem,new Mat()),output=keep(mem,new Mat(ah,aw,CvType.CV_8UC4));Imgproc.cvtColor(rgb,baseGray,Imgproc.COLOR_RGBA2GRAY);
             byte[] rgba=new byte[aw*ah*4],base=new byte[aw*ah];rgb.get(0,0,rgba);baseGray.get(0,0,base);
             int activity=0;
-            if(mode>=9){
+            if(mode>=MotionIsolation.ORIGINAL&&mode<=MotionIsolation.PHASE){
+                activity=isolator.detect(rgba,clean,aw,ah,dt,cfg.isolationMethod,
+                        cfg.isolationThreshold,cfg.isolationSoftness,
+                        cfg.isolationLearnSeconds,cfg.isolationHold,
+                        cfg.isolationSupport,cfg.isolationChroma);
+                if(mode==MotionIsolation.AMPLIFIED){
+                    memad.process(rgba,aw,ah,cfg.memadWindow,cfg.memadGain,1f,
+                            cfg.memadChannels,false,cfg.denoise,cfg.dn,cfg.noise,dt,cfg.detectThreshold);
+                }else if(mode==MotionIsolation.PHASE){
+                    for(int i=0;i<aw*ah;i++){
+                        int j=i*4;
+                        float delta=modified[i]-clean[i];
+                        for(int c=0;c<3;c++)rgba[j+c]=(byte)Math.round(Signal.clip((rgba[j+c]&255)+delta,0,255));
+                    }
+                }
+                isolator.composite(rgba,mode,cfg.isolationOpacity);
+            }else if(mode>=9){
                 memad.process(rgba,aw,ah,cfg.memadWindow,cfg.memadGain,cfg.memadBackground,cfg.memadChannels,mode==10,cfg.denoise,cfg.dn,cfg.noise,dt,cfg.detectThreshold);
                 activity=memad.lastActive;
             }else if(mode>=DetectionVisual.CHROMA){
@@ -133,7 +152,10 @@ final class Engine {
                 }
             }
             output.put(0,0,rgba);Bitmap bm=Bitmap.createBitmap(aw,ah,Bitmap.Config.ARGB_8888);Utils.matToBitmap(output,bm);
-            return new Result(bm,String.format(Locale.US,"%s sample Hz • %d×%d • fit %s (%.2f) • x %.1f y %.1f θ %.2f°\nBand %.2f–%.2f Hz%s • phase %s • resets %d (%s)",fps>0?String.format(Locale.US,"%.1f",fps):"measuring",aw,ah,status,cc,dx,dy,angle,low,high,high<=low?" INACTIVE":high<cfg.high?" (rate limit)":"",!cfg.phase?"off":historyFrames<2?"warming/idle":Integer.toString(historyFrames),resets,resetReason)+"\n"+backendName+String.format(Locale.US," • ECC %.1f ms • MA %.1f ms • total %.1f ms",tReg/1e6,tPhase/1e6,(System.nanoTime()-started)/1e6)+(gpuFailed?" • "+gpuFailure:"")+(mode>=9?String.format(Locale.US," • MEMAD %s %d/%d history • Δ RGB %.1f%%",new String[]{"RGB","luma","chroma"}[Math.max(0,Math.min(cfg.memadChannels,2))],memad.warmFrames(),cfg.memadWindow,100.0*activity/(aw*ah)):mode>=5?String.format(Locale.US," • %s pixels %.1f%%",mode==8?"styled edge":"motion activity",100.0*activity/(aw*ah)):""));
+            return new Result(bm,String.format(Locale.US,"%s sample Hz • %d×%d • fit %s (%.2f) • x %.1f y %.1f θ %.2f°\nBand %.2f–%.2f Hz%s • phase %s • resets %d (%s)",fps>0?String.format(Locale.US,"%.1f",fps):"measuring",aw,ah,status,cc,dx,dy,angle,low,high,high<=low?" INACTIVE":high<cfg.high?" (rate limit)":"",!cfg.phase?"off":historyFrames<2?"warming/idle":Integer.toString(historyFrames),resets,resetReason)+"\n"+backendName+String.format(Locale.US," • ECC %.1f ms • MA %.1f ms • total %.1f ms",tReg/1e6,tPhase/1e6,(System.nanoTime()-started)/1e6)+(gpuFailed?" • "+gpuFailure:"")+(mode>=MotionIsolation.ORIGINAL?String.format(Locale.US," • Isolation %s • active %.1f%% • background %.1f sec",
+                    new String[]{"temporal","adaptive BG","intersection"}[Math.max(0,Math.min(cfg.isolationMethod,2))],
+                    100.0*activity/(aw*ah),isolator.totalAge):
+                    mode>=9?String.format(Locale.US," • MEMAD %s %d/%d history • Δ RGB %.1f%%",new String[]{"RGB","luma","chroma"}[Math.max(0,Math.min(cfg.memadChannels,2))],memad.warmFrames(),cfg.memadWindow,100.0*activity/(aw*ah)):mode>=5?String.format(Locale.US," • %s pixels %.1f%%",mode==8?"styled edge":"motion activity",100.0*activity/(aw*ah)):""));
         }finally{for(int i=mem.size()-1;i>=0;i--)mem.get(i).release();}
     }
     void reanchor(Mat small){resetReason="registration re-anchor";anchor.release();anchor=small.clone();fit.release();fit=Mat.eye(2,3,CvType.CV_32F);resetHistory();}

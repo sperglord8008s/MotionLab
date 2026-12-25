@@ -5,7 +5,9 @@ import java.lang.reflect.Modifier;
 
 /** Versioned settings plus application-specific starting points. */
 final class Profiles {
-    static final String[] NAMES={"General / balanced","Machinery / rotating (slow)","Structural / deflection","Structural / vibration","Fine mechanical vibration","Biological / pulse","Biological / respiration","Airflow / flexible material","Tripod / maximum sensitivity","Handheld / robust","Motion Chroma / mechanical","Edge Vision / illustration","MEMAD / reference look","MEMAD / chrominance only"};
+    static final String[] NAMES={"General / balanced","Machinery / rotating (slow)","Structural / deflection","Structural / vibration","Fine mechanical vibration","Biological / pulse","Biological / respiration","Airflow / flexible material","Tripod / maximum sensitivity","Handheld / robust","Motion Chroma / mechanical","Edge Vision / illustration","MEMAD / reference look","MEMAD / chrominance only",
+"Motion-only / MEMAD on black","Motion-only / natural on black",
+"Adaptive foreground / matte","Motion mask / diagnostics","Motion-only / phase amplified"};
     // gain, low Hz, high Hz, noise, denoise, limit, levels, long edge; stabilization, smoothing
     static final float[][] VALUES={
         {12,.3f,4,3,.20f,1,3,480,1,1},
@@ -21,7 +23,12 @@ final class Profiles {
         {18,.4f,8,2,.12f,.8f,4,480,1,1},
         {0,.3f,4,3,0,1,3,480,0,1},
         {0,.3f,4,3,.0f,1,3,480,1,1},
-        {0,.3f,4,2,.0f,1,3,480,1,1}
+        {0,.3f,4,2,.0f,1,3,480,1,1},
+        {0,.3f,4,3,.10f,1,3,480,1,1},
+        {0,.3f,4,3,.10f,1,3,480,1,1},
+        {0,.3f,4,3,.10f,1,3,480,1,1},
+        {0,.3f,4,3,.10f,1,3,480,1,1},
+        {16,.3f,4,2,.08f,.9f,4,480,1,1}
     };
     static final String[] NOTES={
         "General exploratory use.",
@@ -37,7 +44,12 @@ final class Profiles {
         "Red/cyan motion fringes on a darkened view. Colours encode signed luma residual, not velocity direction; static edges require no highlighting.",
         "Stylised luminous contour view like the example screenshot. It highlights static edges too: NOT a motion detector.",
         "MEMAD RGB as in the published algorithm: five preceding frames, α=4.27, β=0.54, matching the controls in the reference recording. Stabilization is a MotionLab addition.",
-        "Our MEMAD extension: subtract moving-average colour changes while suppressing luminance fluctuations. Not the published reference mode; sensitive to exposure and white balance changes."
+        "Our MEMAD extension: subtract moving-average colour changes while suppressing luminance fluctuations. Not the published reference mode; sensitive to exposure and white balance changes.",
+        "Moving objects and their RGB difference fringes against absolute black. The temporal mask rejects fully stationary material.",
+        "Show moving subject pixels in their original colours, all stationary pixels black. Best for clean observation of moving objects.",
+        "Show everything differing from a slowly learned background, including objects that later stop moving. Distinct from moving-only detection.",
+        "White on black shows exactly what the segmentation considers active. Use to tune threshold, registration, light-shift rejection and speckle cleanup.",
+        "Run phase magnification first, then reveal only regions in the independently determined temporal motion mask. Best with steady lighting and tripod."
     };
     static JSONObject save(Engine.Config c,int size,String name)throws Exception{
         JSONObject j=new JSONObject();j.put("schema",1);j.put("name",name);j.put("liveSize",size);
@@ -52,6 +64,14 @@ final class Profiles {
         if(index==11){c.view=8;c.phase=false;c.detectGain=9;c.detectOpacity=.95f;c.detectBaseDim=.55f;c.detectEdgeFloor=5;}
         if(index==12){c.view=9;c.phase=false;c.denoise=false;c.memadGain=4.27f;c.memadBackground=.54f;c.memadWindow=5;c.memadChannels=0;}
         if(index==13){c.view=9;c.phase=false;c.denoise=false;c.memadGain=8;c.memadBackground=.75f;c.memadWindow=5;c.memadChannels=2;}
+        if(index>=14){
+            c.view=index==14?12:index==15?11:index==16?11:index==17?13:14;
+            c.isolationMethod=index==16?1:0;c.isolationHold=index==17?0:.16f;
+            c.isolationThreshold=index==18?5:7;c.isolationSoftness=10;
+            c.isolationSupport=index==18?0:2;c.isolationOpacity=1;
+            c.memadGain=6;c.memadBackground=0;
+            c.phase=index==18;
+        }
         JSONObject j=save(c,(int)p[7],NAMES[index]);j.put("note",NOTES[index]);return j;
     }
     static double number(JSONObject j,String k,double fallback,double lo,double hi)throws Exception{
@@ -64,7 +84,15 @@ final class Profiles {
         for(String k:new String[]{"stab","denoise","phase","reliability","smooth","mono"}){Field f=Engine.Config.class.getDeclaredField(k);if(j.has(k))f.setBoolean(c,j.getBoolean(k));}
         c.gain=(float)number(j,"gain",c.gain,0,100);c.low=(float)number(j,"low",c.low,.05,5);c.high=(float)number(j,"high",c.high,.1,25);
         c.noise=(float)number(j,"noise",c.noise,.5,20);c.dn=(float)number(j,"dn",c.dn,0,1);c.block=(float)number(j,"block",c.block,0,1);c.blockThreshold=(float)number(j,"blockThreshold",c.blockThreshold,2,40);c.phaseLimit=(float)number(j,"phaseLimit",c.phaseLimit,.1,3);c.crop=(float)number(j,"crop",c.crop,0,.25);
-        c.grid=integer(j,"grid",c.grid,4,32);c.levels=integer(j,"levels",c.levels,1,6);c.view=integer(j,"view",c.view,0,10);c.threads=integer(j,"threads",c.threads,1,16);c.backend=integer(j,"backend",c.backend,0,1);c.registrationSize=integer(j,"registrationSize",c.registrationSize,120,640);c.registrationIterations=integer(j,"registrationIterations",c.registrationIterations,5,60);
+        c.grid=integer(j,"grid",c.grid,4,32);c.levels=integer(j,"levels",c.levels,1,6);c.view=integer(j,"view",c.view,0,14);c.threads=integer(j,"threads",c.threads,1,16);c.backend=integer(j,"backend",c.backend,0,1);c.registrationSize=integer(j,"registrationSize",c.registrationSize,120,640);c.registrationIterations=integer(j,"registrationIterations",c.registrationIterations,5,60);
+        c.isolationThreshold=(float)number(j,"isolationThreshold",c.isolationThreshold,1,35);
+        c.isolationSoftness=(float)number(j,"isolationSoftness",c.isolationSoftness,.5,40);
+        c.isolationLearnSeconds=(float)number(j,"isolationLearnSeconds",c.isolationLearnSeconds,.5,90);
+        c.isolationHold=(float)number(j,"isolationHold",c.isolationHold,0,2);
+        c.isolationChroma=(float)number(j,"isolationChroma",c.isolationChroma,0,2);
+        c.isolationOpacity=(float)number(j,"isolationOpacity",c.isolationOpacity,0,1);
+        c.isolationMethod=integer(j,"isolationMethod",c.isolationMethod,0,2);
+        c.isolationSupport=integer(j,"isolationSupport",c.isolationSupport,0,8);
         c.memadGain=(float)number(j,"memadGain",c.memadGain,0,32);
         c.memadBackground=(float)number(j,"memadBackground",c.memadBackground,0,1);
         c.memadWindow=integer(j,"memadWindow",c.memadWindow,1,12);

@@ -48,7 +48,7 @@ public class MainActivity extends ComponentActivity {
         initialized=OpenCVLoader.initLocal();
         LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(0xff101318);root.setPadding(dp(10),dp(8),dp(10),dp(8));
         root.setOnApplyWindowInsetsListener((v,in)->{v.setPadding(dp(10)+in.getSystemWindowInsetLeft(),dp(8)+in.getSystemWindowInsetTop(),dp(10)+in.getSystemWindowInsetRight(),dp(8)+in.getSystemWindowInsetBottom());return in;});
-        TextView title=label("MOTIONLAB / 0.2.3  •  COMPUTE",18);root.addView(title);
+        TextView title=label("MOTIONLAB / 0.2.4  •  COMPUTE",18);root.addView(title);
         LinearLayout bar=new LinearLayout(this);root.addView(bar);
         button(bar,"Camera",()->{paused=false;startCamera();});button(bar,"Open video",()->pickVideo(false));
         button(bar,"Pause",()->{paused=!paused;if(!paused)cfg.generation++;diagnostics.setText(paused?"Paused":"Resuming…");});button(bar,"Reset",()->{cfg.generation++;});
@@ -71,7 +71,11 @@ public class MainActivity extends ComponentActivity {
         slider("CPU threads",1,16,cfg.threads,1,v->cfg.threads=(int)v,"OpenCV thread limit and parallel phase row workers. Use eight on an eight-core phone; more can reduce throughput.");
         slider("Registration long edge (px)",120,640,cfg.registrationSize,10,v->{cfg.registrationSize=(int)v;cfg.generation++;},"Whole-frame rigid fit resolution. Higher improves spatial precision, but costs more compute.");
         slider("ECC iteration limit",5,60,cfg.registrationIterations,1,v->cfg.registrationIterations=(int)v,"Maximum whole-frame fit iterations per frame.");
-        spinner("Display",new String[]{"Amplified","Aligned original","Stabilized + clean","Split original / result","Amplification residual (grey = zero)","Motion Chroma — red/cyan detection","Motion Glow — dark background","Motion Heatmap — activity","Edge Vision — stylised, NOT motion detection","MEMAD RGB — background + amplified differences","MEMAD signed difference — neutral grey = zero"},cfg.view,i->cfg.view=i);
+        spinner("Display",new String[]{"Amplified","Aligned original","Stabilized + clean","Split original / result","Amplification residual (grey = zero)","Motion Chroma — red/cyan detection","Motion Glow — dark background","Motion Heatmap — activity","Edge Vision — stylised, NOT motion detection","MEMAD RGB — background + amplified differences","MEMAD signed difference — neutral grey = zero",
+"Motion-only / original — black background",
+"Motion-only / MEMAD enhanced — black background",
+"Motion segmentation / white mask",
+"Motion-only / phase amplified — black background"},cfg.view,i->cfg.view=i);
         spinner("Live processing long edge (px)",new String[]{"240 — speed","360 — balanced","480 — detail","720 — high detail","Native — slow"},sizeIndex(liveSize),i->{liveSize=new int[]{240,360,480,720,0}[i];});
         controls.addView(label("Motion Chroma uses the amplified-minus-stabilized luminance residual. Warm/cool colours mean brighter/darker fringe, NOT a physical motion direction. Edge Vision is a stylistic edge filter that also lights up static details.",12));
         slider("Detection threshold (luma)",0,25,cfg.detectThreshold,.5f,v->cfg.detectThreshold=v,"Minimum signed amplified luminance residual, after edge-strength gating. Higher rejects camera/codec noise at the expense of small movements.");
@@ -87,6 +91,16 @@ public class MainActivity extends ComponentActivity {
         slider("MEMAD history frames",1,12,cfg.memadWindow,1,v->cfg.memadWindow=(int)v,"Number of preceding frames in the moving average. This sets the temporal response along with actual sampling rate. Changing it clears the MEMAD history.");
         spinner("MEMAD channels",new String[]{"RGB — source paper","Luminance only (Y)","Chrominance only (colour residual)"},cfg.memadChannels,i->cfg.memadChannels=i);
         controls.addView(label("MEMAD does not use phase frequency bands: the history window is its temporal filter. RGB is the published method; Y-only and chroma-only are diagnostic extensions. Temporal denoise, if enabled, precedes MEMAD.",12));
+        controls.addView(label("MOTION ISOLATION — Blacken the stationary scene. Temporal mask shows only changing pixels; adaptive background mode retains objects differing from the learned background. 'Intersection' requires BOTH. Use Mask view to see false positives.",12));
+        spinner("Motion-mask detection method",new String[]{"Temporal only — moving pixels","Adaptive background — foreground","Both / intersection — conservative"},cfg.isolationMethod,i->cfg.isolationMethod=i);
+        slider("Motion-mask sensitivity threshold",1,35,cfg.isolationThreshold,.5f,v->cfg.isolationThreshold=v,"Post-stabilization luminance/chrominance change required before a pixel can appear. Lower detects weaker motion but also camera noise and misregistration.");
+        slider("Mask softness / feather",.5f,40,cfg.isolationSoftness,.5f,v->cfg.isolationSoftness=v,"Alpha ramp above the threshold. Lower makes a hard motion-only cutout; higher blends faint movement in gradually.");
+        slider("Background learning time (seconds)",.5f,90,cfg.isolationLearnSeconds,.5f,v->cfg.isolationLearnSeconds=v,"How quickly the adaptive background learns stationary pixels. For a subject that stops, use Temporal detection to make it disappear; adaptive foreground can remain visible.");
+        slider("Motion trail half-life (seconds)",0,2,cfg.isolationHold,.05f,v->cfg.isolationHold=v,"How long an already detected pixel remains visible. Set zero for strict instantaneous changes; greater values leave short bright motion trails.");
+        slider("Minimum local support (pixels)",0,8,cfg.isolationSupport,1,v->cfg.isolationSupport=(int)v,"Suppress isolated detections by requiring neighbouring active pixels in a 3×3 area. Zero disables cleanup, useful for extremely fine vibration.");
+        slider("Colour-motion sensitivity",0,2,cfg.isolationChroma,.05f,v->cfg.isolationChroma=v,"Relative weight of RGB chromatic changes versus luminance. Higher can reveal small colour changes but may increase low-light false positives.");
+        slider("Motion mask opacity (%)",0,100,cfg.isolationOpacity*100,1,v->cfg.isolationOpacity=v/100,"Opacity of the motion region, all other pixels remain exactly black. Use 100% for full isolation.");
+        controls.addView(label("Processing: optional deblock → whole-frame rigid registration → temporal denoise → motion segmentation → isolated source / MEMAD / phase output. Neither black background nor a white mask proves physical motion; camera exposure shifts, moving shadows and parallax can also trigger detections.",12));
         toggle("Whole-frame rigid stabilization",cfg.stab,b->{cfg.stab=b;cfg.generation++;},"Global X/Y translation and rotation; fixed crop. No mesh, perspective change, or local displacement field.");
         slider("Crop per edge (%)",0,25,cfg.crop*100,1,v->{cfg.crop=v/100;cfg.generation++;},"Reserve border for the rigid transform. Larger margins tolerate greater shake, but reduce the field of view.");
         toggle("Temporal luma denoise",cfg.denoise,b->{cfg.denoise=b;cfg.generation++;},"After stabilization; motion-gated temporal IIR. Disable when testing the smallest signals.");
