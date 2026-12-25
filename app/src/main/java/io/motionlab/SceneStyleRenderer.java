@@ -96,8 +96,8 @@ final class SceneStyleRenderer {
                 }
                 rr=rr*(1-ink)+hr*ink;gg=gg*(1-ink)+hg*ink;bb=bb*(1-ink)+hb*ink;
                 if(style==15){rr*=matte;gg*=matte;bb*=matte;}
-            }else if(style==2||style==11||style==16){
-                float scalar=style==2?Math.max(Math.abs(dY),dC*.75f):style==11?Math.max(dC,Math.abs(dY)*.65f):magnitude;
+            }else if(style==2||style==11||style==16||style==18){
+                float scalar=style==18?Math.abs(dY):style==2?Math.max(Math.abs(dY),dC*.75f):style==11?Math.max(dC,Math.abs(dY)*.65f):magnitude;
                 float heatIntensity=activity(scalar,threshold,sensitivity);
                 heat(heatIntensity,color);
                 float mix=clamp(alpha*heatIntensity,0,1);

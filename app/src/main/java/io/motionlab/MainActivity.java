@@ -43,10 +43,13 @@ public class MainActivity extends ComponentActivity {
     final AtomicBoolean displayPending=new AtomicBoolean(), processingScheduled=new AtomicBoolean();
     final AtomicReference<Packet> latest=new AtomicReference<>();
     static final class Packet {
-        final byte[] pixels; final int w,h,rotation,token; final long ns;
-        Packet(byte[] p,int w,int h,int r,int token,long ns){pixels=p;this.w=w;this.h=h;rotation=r;this.token=token;this.ns=ns;}
+        final byte[] pixels; final int w,h,rotation,token,format; final long ns;
+        // 0=CameraX RGBA; 1=Camera2 NV21, already copied from ImageReader.
+        Packet(byte[] p,int w,int h,int r,int token,long ns){this(p,w,h,r,token,ns,0);}
+        Packet(byte[] p,int w,int h,int r,int token,long ns,int format){
+            pixels=p;this.w=w;this.h=h;rotation=r;this.token=token;this.ns=ns;this.format=format;}
     }
-    ProcessCameraProvider provider; androidx.camera.core.Camera boundCamera;
+    ProcessCameraProvider provider; androidx.camera.core.Camera boundCamera; Camera2Source directCamera;
     boolean aeLockSupported=false,awbLockSupported=false;
     volatile String cameraLockStatus="Camera AE/AWB: auto";
     ImageView image; TextView diagnostics, selectionLabel;
@@ -66,7 +69,7 @@ public class MainActivity extends ComponentActivity {
     interface FloatSetter {void set(float f);}
     interface BoolSetter {void set(boolean b);}
     @Override public void onCreate(Bundle state){super.onCreate(state);getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        initialized=OpenCVLoader.initLocal();
+        initialized=OpenCVLoader.initLocal();directCamera=new Camera2Source(this);
         LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(0xff101318);root.setPadding(dp(10),dp(8),dp(10),dp(8));
         root.setOnApplyWindowInsetsListener((v,in)->{v.setPadding(dp(10)+in.getSystemWindowInsetLeft(),dp(8)+in.getSystemWindowInsetTop(),dp(10)+in.getSystemWindowInsetRight(),dp(8)+in.getSystemWindowInsetBottom());return in;});
         LinearLayout masthead=new LinearLayout(this);masthead.setGravity(android.view.Gravity.CENTER_VERTICAL);root.addView(masthead);
@@ -75,7 +78,7 @@ public class MainActivity extends ComponentActivity {
         masthead.addView(brandIcon,new LinearLayout.LayoutParams(dp(42),dp(42)));
         LinearLayout brandCopy=new LinearLayout(this);brandCopy.setPadding(dp(8),0,0,0);
         brandCopy.setOrientation(LinearLayout.VERTICAL);masthead.addView(brandCopy,new LinearLayout.LayoutParams(0,-2,1));
-        TextView title=label("MotionLab  ·  v0.3.0",19);title.setTypeface(null,Typeface.BOLD);
+        TextView title=label("MotionLab  ·  v0.3.1",19);title.setTypeface(null,Typeface.BOLD);
         title.setTextColor(0xfff3f9fc);brandCopy.addView(title);
         TextView strap=label("Motion  /  Colour  /  Isolation",11);strap.setTextColor(0xff8fe4dc);brandCopy.addView(strap);
         TextView about=label("ⓘ",25);about.setContentDescription("About and licenses");
@@ -403,9 +406,15 @@ public class MainActivity extends ComponentActivity {
             merged.put("sceneEngine",scene.engine);
             merged.put("phase",scene.engine==SceneStyleCatalog.PHASE);
             if(scene.engine==SceneStyleCatalog.EULERIAN){
-                merged.put("isolationChroma",1.35);
-                merged.put("isolationThreshold",2.5);
+                merged.put("isolationChroma",id==12?0:1.35);
+                merged.put("isolationThreshold",id==12?1.5:2.5);
                 merged.put("isolationSupport",0);
+            }
+            if(id==12){
+                // Luminance contrast on low-texture mono / IR imagery:
+                // neither edge gating nor the motion-only foreground matte is used.
+                merged.put("detectThreshold",.5);
+                merged.put("detectGain",12);
             }
             // Source resolution is a performance setting, not a Style setting.
             merged.put("liveSize",source.getInt("liveSize"));
@@ -478,8 +487,30 @@ public class MainActivity extends ComponentActivity {
         button(source,"Camera",()->{paused=false;startCamera();});
         button(source,"Open video",()->pickVideo(false));
         LinearLayout camera=new LinearLayout(this);target().addView(camera);
-        button(camera,"Flip camera",()->{front=!front;paused=false;startCamera();});
+        button(camera,"Flip camera",this::flipCamera);
         button(camera,"480p / 720p",()->{resolution=resolution==640?1280:640;startCamera();});
+        section("Camera source, sensor & illumination",
+            "CameraX RGBA fallback or direct Camera2 YUV; exact IDs, RAW capability report and controls",true);
+        spinner("Camera processing source",new String[]{
+            "CameraX compatibility — processed RGBA",
+            "Direct Camera2 — native YUV_420_888 input"
+        },cfg.cameraBackend,i->{cfg.cameraBackend=i;cfg.cameraId="";startCamera();});
+        LinearLayout cameraIds=new LinearLayout(this);target().addView(cameraIds);
+        button(cameraIds,"Select camera ID",this::chooseCameraId);
+        button(cameraIds,"Bayer / RAW report",this::showCameraCapabilities);
+        button(cameraIds,"Explore mono / NIR",this::chooseAuxiliaryCamera);
+        target().addView(label("Camera2 YUV still passes through the ISP and generally includes demosaicing, binning, noise reduction and 8-bit chroma subsampling. RAW availability is reported; no RAW streaming or binning override is implied.",12));
+        toggle("Standard camera torch",cfg.cameraTorch,this::setTorch,
+            "Requests the standard Camera2 FLASH_MODE_TORCH or CameraX torch. On a night-vision camera this may NOT operate the manufacturer's separate infrared LEDs. Never assume white flash equals IR illumination.");
+        target().addView(label("Illumination: standard Camera2 torch controls an available flash, usually visible white light. Dedicated infrared emitters may use vendor-only services and are not assumed to be controllable here. MotionLab enumerates cameras using their real device-reported IDs and labels any reported NIR/MONO CFA.",12));
+        toggle("Manual sensor exposure / ISO (Camera2)",cfg.cameraManual,b->{cfg.cameraManual=b;updateDirectControls();},
+            "When MANUAL_SENSOR is advertised, turn off AE and request fixed exposure time and ISO. Avoid sensor saturation and exposure longer than frame interval.");
+        slider("Manual camera ISO",25,12800,cfg.cameraIso,25,v->{cfg.cameraIso=(int)v;updateDirectControls();},
+            "Target ISO. Direct Camera2 clamps to the selected camera's reported sensitivity range.");
+        slider("Manual exposure (milliseconds)",.1f,1000,cfg.cameraExposureMs,.1f,v->{cfg.cameraExposureMs=v;updateDirectControls();},
+            "Exposure time, clamped to the camera range. Long exposures lower available frame rate and blur small changes.");
+        toggle("Request ISP noise reduction / edge OFF",cfg.cameraReduceIsp,b->{cfg.cameraReduceIsp=b;updateDirectControls();},
+            "Requests Camera2 NOISE_REDUCTION_MODE_OFF and EDGE_MODE_OFF only if advertised; the vendor may still apply other ISP processing. This is NOT RAW.");
         target().addView(label("Camera colour/exposure stability — optional hardware locks",14));
         toggle("Live AE (exposure) lock",cfg.cameraAeLock,b->setCameraLock(true,b),
             "Freeze camera auto-exposure at its current metered level. Wait for proper exposure before locking; works only on cameras reporting support. Disable to resume AE.");
@@ -526,9 +557,26 @@ public class MainActivity extends ComponentActivity {
         TextView legal=label("Free & open source • AGPL-3.0-only • About / license",12);legal.setOnClickListener(v->showLicense());target().addView(legal);
         section("01  Camera, presets & files","All original capture and profile tools",true);
         LinearLayout row=new LinearLayout(this);target().addView(row);
-        button(row,"Flip camera",()->{front=!front;paused=false;startCamera();});button(row,"480p / 720p",()->{resolution=resolution==640?1280:640;startCamera();});button(row,"Save PNG",this::saveImage);
+        button(row,"Flip camera",this::flipCamera);button(row,"480p / 720p",()->{resolution=resolution==640?1280:640;startCamera();});button(row,"Save PNG",this::saveImage);
         LinearLayout p=new LinearLayout(this);target().addView(p);button(p,"Presets",this::choosePreset);button(p,"Profiles",this::profileMenu);button(p,"Record / Stop",this::toggleRecording);
         LinearLayout ex=new LinearLayout(this);target().addView(ex);button(ex,"Process & export video",()->pickVideo(true));button(ex,"Save last MP4",this::savePendingVideo);
+        section("01B  Camera2 hardware","Camera selection, YUV input, RAW capability discovery and illumination",false);
+        spinner("Camera processing source",new String[]{"CameraX RGBA compatibility","Direct Camera2 YUV"},
+            cfg.cameraBackend,i->{cfg.cameraBackend=i;cfg.cameraId="";startCamera();});
+        LinearLayout cameraOptions=new LinearLayout(this);target().addView(cameraOptions);
+        button(cameraOptions,"Select camera ID",this::chooseCameraId);
+        button(cameraOptions,"Sensor capability report",this::showCameraCapabilities);
+        button(cameraOptions,"Explore mono / NIR",this::chooseAuxiliaryCamera);
+        toggle("Standard camera torch",cfg.cameraTorch,this::setTorch,
+            "Public standard torch control. Separate infrared LEDs may use proprietary vendor controls.");
+        toggle("Manual sensor exposure / ISO (Camera2)",cfg.cameraManual,b->{cfg.cameraManual=b;updateDirectControls();},
+            "Manual_SENSOR camera support is required; unavailable controls are not simulated.");
+        slider("Manual camera ISO",25,12800,cfg.cameraIso,25,v->{cfg.cameraIso=(int)v;updateDirectControls();},
+            "Clamped to the camera's reported physical ISO range.");
+        slider("Manual exposure (milliseconds)",.1f,1000,cfg.cameraExposureMs,.1f,v->{cfg.cameraExposureMs=v;updateDirectControls();},
+            "Sensor exposure. Excessive exposure time blurs and limits sample rate.");
+        toggle("Request ISP noise reduction / edge OFF",cfg.cameraReduceIsp,b->{cfg.cameraReduceIsp=b;updateDirectControls();},
+            "Disables optional Camera2 ISP filters only if the camera advertises OFF modes.");
         toggle("Live AE (exposure) lock",cfg.cameraAeLock,b->setCameraLock(true,b),
             "Hardware Camera2 AE lock for colour repeatability. Current exposure freezes only when supported and live camera bound.");
         toggle("Live AWB (white balance) lock",cfg.cameraAwbLock,b->setCameraLock(false,b),
@@ -634,7 +682,11 @@ public class MainActivity extends ComponentActivity {
         if(recording!=null)throw new IllegalStateException("Stop video export before changing profiles");
         liveSize=Profiles.apply(p,cfg);selectedShowcase=-1;
         activeProfileTitle=p.optString("name","Imported profile");showTab(activeTab);
-        if(boundCamera!=null)applyCameraLocks();Toast.makeText(this,p.optString("name","Profile")+" loaded",Toast.LENGTH_SHORT).show();
+        if(cfg.cameraBackend==1&&directCamera!=null&&!fileMode){
+            // Camera ID and backend are part of reproducible Scene configurations.
+            startCamera();
+        }else if(boundCamera!=null)applyCameraLocks();
+        Toast.makeText(this,p.optString("name","Profile")+" loaded",Toast.LENGTH_SHORT).show();
     }
     void profileMenu(){
         new android.app.AlertDialog.Builder(this).setTitle("Settings profiles").setItems(new String[]{"Save named profile","Load named profile","Delete named profile","Export current profile (JSON)","Import profile (JSON)"},(d,i)->{
@@ -729,11 +781,115 @@ public class MainActivity extends ComponentActivity {
     }
     void setCameraLock(boolean exposure,boolean enabled){
         if(exposure)cfg.cameraAeLock=enabled;else cfg.cameraAwbLock=enabled;
-        if(fileMode||boundCamera==null){
+        if(cfg.cameraBackend==1&&!fileMode&&directCamera!=null){
+            directCamera.applySettings();cameraLockStatus=directCamera.status;
+        }else if(fileMode||boundCamera==null){
             cameraLockStatus="Camera locks apply only to a live camera source";
         }else applyCameraLocks();
     }
-    void startCamera(){if(!initialized)return;if(checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.CAMERA},10);return;}
+    void updateDirectControls(){
+        if(!fileMode&&cfg.cameraBackend==1&&directCamera!=null){
+            directCamera.applySettings();cameraLockStatus=directCamera.status;
+        }
+    }
+    void setTorch(boolean enabled){
+        cfg.cameraTorch=enabled;
+        if(fileMode){cameraLockStatus="Illumination unavailable for video files";return;}
+        if(cfg.cameraBackend==1&&directCamera!=null){directCamera.applySettings();return;}
+        if(boundCamera!=null){
+            if(boundCamera.getCameraInfo().hasFlashUnit()){
+                boundCamera.getCameraControl().enableTorch(enabled);
+                cameraLockStatus="CameraX visible torch "+(enabled?"requested ON":"requested OFF");
+            }else cameraLockStatus="Camera reports no standard flash/torch";
+        }
+    }
+    void chooseCameraId(){
+        if(directCamera==null){info("Direct Camera2 unavailable");return;}
+        List<Camera2Source.Entry> cameras=directCamera.list();
+        if(cameras.isEmpty()){info("No accessible Camera2 IDs. Check permission.");return;}
+        String[] names=new String[cameras.size()];
+        for(int i=0;i<names.length;i++)names[i]=cameras.get(i).summary;
+        new android.app.AlertDialog.Builder(this)
+            .setTitle("Select exact Camera2 camera ID")
+            .setItems(names,(dialog,index)->{
+                cfg.cameraId=cameras.get(index).id;cfg.cameraBackend=1;
+                front=cameras.get(index).facing==CameraCharacteristics.LENS_FACING_FRONT;
+                paused=false;showTab(activeTab);startCamera();
+            }).setNeutralButton("Sensor capability report",(d,w)->showCameraCapabilities())
+            .setNegativeButton("Cancel",null).show();
+    }
+    void chooseAuxiliaryCamera(){
+        // Some Camera2 HALs advertise NIR or MONO CFA metadata, others
+        // expose no spectral designation. The user can inspect ALL public
+        // camera IDs and choose the real sensor by observed response.
+        chooseCameraId();
+    }
+    void showCameraCapabilities(){
+        if(directCamera==null){info("No Camera2 diagnostics available");return;}
+        List<Camera2Source.Entry> entries=directCamera.list();
+        if(entries.isEmpty()){info("Camera enumeration returned no public IDs");return;}
+        StringBuilder report=new StringBuilder("MotionLab Camera2 sensor capability report");
+        for(Camera2Source.Entry item:entries){
+            report.append("\n\n====================\n")
+                .append(item.summary).append("\n").append(directCamera.describe(item.id));
+        }
+        final String text=report.toString();
+        new android.app.AlertDialog.Builder(this).setTitle("Bayer / RAW / camera capabilities")
+            .setMessage(text).setPositiveButton("Copy report",(d,w)->{
+                android.content.ClipboardManager clip=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
+                if(clip!=null)clip.setPrimaryClip(android.content.ClipData.newPlainText(
+                    "MotionLab Camera2",text));
+                Toast.makeText(this,"Sensor report copied",Toast.LENGTH_SHORT).show();
+            }).setNegativeButton("Close",null).show();
+    }
+    void flipCamera(){front=!front;cfg.cameraId="";paused=false;startCamera();}
+    void startDirectCamera(){
+        if(!initialized||directCamera==null)return;
+        if(checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED){
+            requestPermissions(new String[]{Manifest.permission.CAMERA},10);return;
+        }
+        stopRecording();fileMode=false;boundCamera=null;
+        int token=++source;latest.set(null);cfg.generation++;
+        setDiagnostics("Opening direct Camera2 YUV…");
+        if(provider!=null)provider.unbindAll();
+        String requested=cfg.cameraId;
+        List<Camera2Source.Entry> entries=directCamera.list();
+        String selected=null;
+        for(Camera2Source.Entry entry:entries)if(entry.id.equals(requested)){selected=requested;break;}
+        if(selected==null)for(Camera2Source.Entry entry:entries){
+            if(entry.facing==(front?CameraCharacteristics.LENS_FACING_FRONT:CameraCharacteristics.LENS_FACING_BACK)){
+                selected=entry.id;break;
+            }
+        }
+        if(selected==null&&!entries.isEmpty())selected=entries.get(0).id;
+        if(selected==null){
+            info("No public Camera2 camera IDs. Reverting to CameraX.");
+            cfg.cameraBackend=0;startCamera();return;
+        }
+        cfg.cameraId=selected;
+        directCamera.start(selected,resolution,resolution==640?480:720,cfg,
+            new Camera2Source.Listener(){
+                @Override public void frame(byte[] nv21,int w,int h,int rotation,long timestampNs){
+                    if(token!=source||paused)return;
+                    latest.set(new Packet(nv21,w,h,rotation,token,timestampNs,1));
+                    scheduleLatest();
+                }
+                @Override public void error(String message,Throwable problem){
+                    if(token!=source)return;
+                    runOnUiThread(()->{
+                        if(token!=source)return;
+                        android.util.Log.w("MotionLab",message,problem);
+                        setDiagnostics(message+" • fallback to CameraX");
+                        cfg.cameraBackend=0;cfg.cameraId="";
+                        startCamera();
+                    });
+                }
+            });
+    }
+
+    void startCamera(){if(cfg.cameraBackend==1){startDirectCamera();return;}
+        if(directCamera!=null)directCamera.stop();
+        if(!initialized)return;if(checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.CAMERA},10);return;}
         stopRecording();fileMode=false;boundCamera=null;cameraLockStatus="Camera initializing";
         int token=++source;latest.set(null);cfg.generation++;setDiagnostics("Starting camera…");
         com.google.common.util.concurrent.ListenableFuture<ProcessCameraProvider> future=ProcessCameraProvider.getInstance(this);
@@ -776,16 +932,21 @@ public class MainActivity extends ComponentActivity {
             try{
                 Packet p=latest.getAndSet(null);
                 if(p==null||paused||p.token!=source)return;
-                Mat raw=new Mat(p.h,p.w,CvType.CV_8UC4),small=new Mat(),rot=new Mat();
+                Mat raw=new Mat(p.h,p.w,CvType.CV_8UC4),small=new Mat(),rot=new Mat(),packed=new Mat();
                 try{
-                    raw.put(0,0,p.pixels);Mat use=raw;int cap=liveSize;
+                    if(p.format==1){
+                        packed.create(p.h*3/2,p.w,CvType.CV_8UC1);
+                        packed.put(0,0,p.pixels);
+                        Imgproc.cvtColor(packed,raw,Imgproc.COLOR_YUV2RGBA_NV21);
+                    }else raw.put(0,0,p.pixels);
+                    Mat use=raw;int cap=liveSize;
                     if(cap>0&&Math.max(p.w,p.h)>cap){
                         double s=(double)cap/Math.max(p.w,p.h);
                         Imgproc.resize(raw,small,new org.opencv.core.Size(Math.max(32,Math.round(p.w*s)),Math.max(32,Math.round(p.h*s))),0,0,Imgproc.INTER_AREA);use=small;
                     }
                     if(p.rotation!=0){Core.rotate(use,rot,p.rotation==90?Core.ROTATE_90_CLOCKWISE:p.rotation==180?Core.ROTATE_180:Core.ROTATE_90_COUNTERCLOCKWISE);use=rot;}
                     show(engine.process(use,p.ns),p.token,p.ns);
-                }catch(Exception e){failure(e,p.token);}finally{raw.release();small.release();rot.release();}
+                }catch(Exception e){failure(e,p.token);}finally{raw.release();small.release();rot.release();packed.release();}
             }finally{processingScheduled.set(false);if(latest.get()!=null)scheduleLatest();}
         });}catch(RejectedExecutionException ignored){processingScheduled.set(false);}
     }
@@ -803,13 +964,16 @@ public class MainActivity extends ComponentActivity {
             else if(req==25&&pendingVideo!=null){File file=pendingVideo;new Thread(()->{try(InputStream in=new FileInputStream(file);OutputStream out=getContentResolver().openOutputStream(uri)){if(out==null)throw new IOException("Cannot open MP4 output");byte[] buf=new byte[262144];int n;while((n=in.read(buf))!=-1)out.write(buf,0,n);runOnUiThread(()->{if(pendingVideo==file){pendingVideo=null;file.delete();}Toast.makeText(this,"MP4 saved",Toast.LENGTH_SHORT).show();});}catch(Exception e){failure(e,source);}},"MotionLab-save").start();}
         }catch(Exception e){failure(e,source);}
     }
-    void openVideo(Uri uri,boolean export){if(!initialized)return;if(export&&!beginRecording(true))return;fileMode=true;int token=++source;latest.set(null);paused=false;cfg.generation++;if(provider!=null)provider.unbindAll();boundCamera=null;
+    void openVideo(Uri uri,boolean export){if(directCamera!=null)directCamera.stop();if(!initialized)return;if(export&&!beginRecording(true))return;fileMode=true;int token=++source;latest.set(null);paused=false;cfg.generation++;if(provider!=null)provider.unbindAll();boundCamera=null;
     cameraLockStatus="Local file: camera lock N/A";setDiagnostics("Decoding local file…");worker.execute(()->{MediaMetadataRetriever r=new MediaMetadataRetriever();try{r.setDataSource(this,uri);String count=r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_FRAME_COUNT),dur=r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);int frames=Integer.parseInt(count);double seconds=Double.parseDouble(dur)/1000;double rate=frames/seconds;if(rate<=0||!Double.isFinite(rate))throw new IllegalArgumentException("Missing video frame timing");
         for(int index=0;index<frames&&token==source;index++){while(paused&&token==source)Thread.sleep(80);if(token!=source)break;long wall=System.nanoTime();Bitmap b=r.getFrameAtIndex(index);if(b==null)throw new IllegalStateException("Decode failed at "+index);int w=b.getWidth(),h=b.getHeight();float s=cfg.block>0||liveSize==0?1:Math.min(1,(float)liveSize/Math.max(w,h));if(s<1){Bitmap scaled=Bitmap.createScaledBitmap(b,Math.max(32,Math.round(w*s)),Math.max(32,Math.round(h*s)),true);if(scaled!=b)b.recycle();b=scaled;}Mat m=new Mat();try{Utils.bitmapToMat(b,m);long ns=Math.round((index+1)*1e9/rate);show(engine.process(m,ns),token,ns);}finally{m.release();b.recycle();}long delay=Math.round(1000/rate)-(System.nanoTime()-wall)/1_000_000;if(!export&&delay>0)Thread.sleep(delay);}
         if(token==source)runOnUiThread(()->setDiagnostics(fullDiagnostics+" • end of file (nominal CFR timing)"));
     }catch(Exception e){failure(e,token);}finally{if(token==source)stopRecording();try{r.release();}catch(Exception ignored){}}});}
-    void show(Engine.Result r,int token,long ns){VideoExport x=recording;if(x!=null&&token==source)x.offer(r.bitmap,ns);long now=System.nanoTime();if(lastWall!=0){double f=1e9/(now-lastWall);renderFps=renderFps==0?f:renderFps*.9+f*.1;}lastWall=now;String extra=String.format(Locale.US," • %.1f processing fps",renderFps);if(android.os.Build.VERSION.SDK_INT>=29){android.os.PowerManager pm=(android.os.PowerManager)getSystemService(POWER_SERVICE);if(pm!=null)extra+=" • thermal "+pm.getCurrentThermalStatus();}final String report=extra;if(!displayPending.compareAndSet(false,true)){r.bitmap.recycle();return;}runOnUiThread(()->{try{if(token!=source||isDestroyed()){r.bitmap.recycle();return;}lastImage=r.bitmap;image.setImageBitmap(r.bitmap);setDiagnostics(r.diagnostic+report+" • "+cameraLockStatus+exportStatus);}finally{displayPending.set(false);}});}
+    void show(Engine.Result r,int token,long ns){VideoExport x=recording;if(x!=null&&token==source)x.offer(r.bitmap,ns);long now=System.nanoTime();if(lastWall!=0){double f=1e9/(now-lastWall);renderFps=renderFps==0?f:renderFps*.9+f*.1;}lastWall=now;String extra=String.format(Locale.US," • %.1f processing fps",renderFps);if(android.os.Build.VERSION.SDK_INT>=29){android.os.PowerManager pm=(android.os.PowerManager)getSystemService(POWER_SERVICE);if(pm!=null)extra+=" • thermal "+pm.getCurrentThermalStatus();}final String report=extra;if(!displayPending.compareAndSet(false,true)){r.bitmap.recycle();return;}runOnUiThread(()->{try{if(token!=source||isDestroyed()){r.bitmap.recycle();return;}lastImage=r.bitmap;image.setImageBitmap(r.bitmap);setDiagnostics(r.diagnostic+report+" • "+(cfg.cameraBackend==1&&directCamera!=null?
+                directCamera.status+" • ISO "+directCamera.sensorIso+
+                    " • exposure "+String.format(Locale.US,"%.2f",directCamera.sensorExposureNs/1e6)+"ms":
+                cameraLockStatus)+exportStatus);}finally{displayPending.set(false);}});}
     void failure(Exception e,int token){android.util.Log.e("MotionLab","Processing",e);runOnUiThread(()->{if(token==source)setDiagnostics(e.getClass().getSimpleName()+": "+e.getMessage());});}
     void saveImage(){if(lastImage==null)return;if(pendingPng!=null)pendingPng.recycle();pendingPng=lastImage.copy(Bitmap.Config.ARGB_8888,false);Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.setType("image/png");i.addCategory(Intent.CATEGORY_OPENABLE);i.putExtra(Intent.EXTRA_TITLE,"motionlab.png");startActivityForResult(i,21);}
-    @Override protected void onDestroy(){++source;latest.set(null);boundCamera=null;if(provider!=null)provider.unbindAll();acquisition.shutdown();stopRecording();worker.execute(engine::close);worker.shutdown();if(pendingVideo!=null)pendingVideo.delete();if(pendingPng!=null)pendingPng.recycle();super.onDestroy();}
+    @Override protected void onDestroy(){++source;latest.set(null);if(directCamera!=null)directCamera.close();boundCamera=null;if(provider!=null)provider.unbindAll();acquisition.shutdown();stopRecording();worker.execute(engine::close);worker.shutdown();if(pendingVideo!=null)pendingVideo.delete();if(pendingPng!=null)pendingPng.recycle();super.onDestroy();}
 }

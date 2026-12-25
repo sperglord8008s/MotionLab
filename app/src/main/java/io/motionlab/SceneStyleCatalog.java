@@ -36,7 +36,8 @@ final class SceneStyleCatalog {
         new Scene("Slow chromatic shift","Colour & illumination","Amplify colour changes around 0.1–0.7 Hz, independent of physical displacement.","Requires steady lighting and long temporal history.",20,EULERIAN),
         new Scene("Lighting & colour flicker","Colour & illumination","Analyse faster fluctuations in colour and luminance.","Sensor auto-exposure and lighting flicker can produce false signals.",21,EULERIAN),
         new Scene("Broadband RGB changes","Colour & illumination","Use causal RGB moving-average differencing without a fixed narrow band.","This is MEMAD, not frequency-selective chrominance filtering.",12,MEMAD),
-        new Scene("Handheld inspection","General & mechanical","Conservative motion amplification with enhanced temporal noise suppression.","Parallax and rolling shutter cannot be fixed by rigid stabilization.",9,PHASE)
+        new Scene("Handheld inspection","General & mechanical","Conservative motion amplification with enhanced temporal noise suppression.","Parallax and rolling shutter cannot be fixed by rigid stabilization.",9,PHASE),
+        new Scene("Near-IR reflectance variations","Biological patterns","Band-limited luminance changes around 0.7–3 Hz for monochrome or near-infrared cameras. Does not require moving edges.","Use stable external or built-in near-IR illumination if available. This is NOT a heart-rate or medical instrument; sensor signal may be unreliable.",22,EULERIAN)
     };
     // Existing style indices remain stable when profiles are saved or loaded.
     static final Style[] STYLES={
@@ -60,7 +61,8 @@ final class SceneStyleCatalog {
         new Style("Spectral motion overlay",COMBINED,"Mix amplified colour with bright motion contours.","Compounds enhancement and display effects; always compare against original."),
         new Style("Spectral isolation",COMBINED,"Motion-only mask plus amplified colour and spectral contours on black.","Mask selection can exclude real low-level colour changes."),
         new Style("Heat + motion blackout",COMBINED,"Reveal moving areas as an intense coloured heatmap on black.","False colours reflect residual magnitude only."),
-        new Style("Before / after split",COMBINED,"Left: original stabilized scene. Right: the enhanced Scene.","Useful for cross-checking artefacts in every Scene.")
+        new Style("Before / after split",COMBINED,"Left: original stabilized scene. Right: the enhanced Scene.","Useful for cross-checking artefacts in every Scene."),
+        new Style("Reflectance intensity heat",COLOUR,"False-colour intensity of band-limited luminance change over flat surfaces, independent of edge structure or motion masks.","Relative temporal brightness change, NOT a validated circulation or temperature map.")
     };
     static final class Recipe {
         final String name,description;
@@ -78,7 +80,8 @@ final class SceneStyleCatalog {
         new Recipe("Chromatic shift / fringe",8,12,"Slow colour differences rendered as spectral contours."),
         new Recipe("Microvibration / spectral blackout",2,15,"Higher-frequency motion with amplified contours and black background."),
         new Recipe("General / before-after",0,17,"An aligned comparison of original and enhanced frames."),
-        new Recipe("RGB change / background subtract",10,13,"Moving-average colour differences against a learned stationary scene.")
+        new Recipe("RGB change / background subtract",10,13,"Moving-average colour differences against a learned stationary scene."),
+        new Recipe("Near-IR reflectance / intensity heat",12,18,"Edge-free luminance-bandpass intensity heat using any suitable mono or near-infrared camera; no specific handset is assumed.")
     };
     static Recipe recipe(int id){if(id<0||id>=RECIPES.length)throw new IllegalArgumentException("Invalid Recipe");return RECIPES[id];}
     static Scene scene(int id){if(id<0||id>=SCENES.length)throw new IllegalArgumentException("Invalid Scene");return SCENES[id];}

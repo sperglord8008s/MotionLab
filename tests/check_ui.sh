@@ -72,7 +72,12 @@ for text in 'SHOWCASE' 'ALL CONTROLS' 'CAPTURE' 'buildExpertControls' \
   'Recommended Scene + Style pairings' 'Quick Tune ▼' 'SIGNAL_KEYS' \
   'chooseClassicLook' 'showcaseCard' 'SCENE  ' 'STYLE  ' \
   'Live AE (exposure) lock' 'Live AWB (white balance) lock' \
-  'Camera lock details' 'applyCameraLocks'; do
+  'Camera lock details' 'applyCameraLocks' \
+  'Direct Camera2' 'Camera processing source' 'Select camera ID' \
+  'Bayer / RAW report' 'Standard camera torch' \
+  'Manual camera ISO' 'Manual exposure (milliseconds)' \
+  'Request ISP noise reduction / edge OFF' \
+  'Explore mono / NIR'; do
   grep -Fq "$text" "$main" || { echo "Missing UI feature $text" >&2; exit 1; }
 done
 grep -Fq 'static final String[] NAMES' "$profiles"

@@ -12,3 +12,12 @@ Tests here must be performed on actual devices. GitHub Actions builds the APK an
 8. **Failure conditions:** Simulate a scene with abrupt exposure change, a single-pixel light artifact, fast handheld pan, and a moving object that stops. Compare temporal-only vs adaptive background. Verify UI never mistakes an illustrative static edge effect for physical motion.
 
 Report any crash with the exact APK version, Scene, Style, source type, last few diagnostics lines, and Android logcat if available. The app is non-clinical and not a calibrated vibration measurement device.
+
+## Generic Camera2 and reflectance regression (v0.3.1)
+
+- On two dissimilar Android devices, check both **CameraX RGBA** and **direct Camera2 YUV** backends, enumerate camera IDs, and select a secondary/tele/macro/monochrome sensor if publicly exposed. Do not assume IDs are numeric or stable across devices/firmware. Confirm the app does not offer RAW recording or binning override when merely displaying support metadata.
+- Copy the **sensor capability report**; verify CFA, ISO, manual sensor support, output sizes and physical IDs against the selected camera. If a camera advertises NIR or MONO, treat it as a metadata hint pending optical validation; absence of those flags does not preclude useful sensitivity.
+- Compare stabilization/preview FPS for processed CameraX RGBA vs Camera2 YUV. A camera may fail to supply a desired YUV stream; verify fallback to CameraX remains functional.
+- In Camera2 mode test standard white torch, AE/AWB locks, manual ISO/exposure and NR/edge OFF requests separately. Request only supported values and observe diagnostics. Dedicated IR emitters may be inaccessible.
+- Use a flat, steadily illuminated grayscale patch with subtle modulated intensity, then Scene **Near-IR reflectance variations** and Style **Reflectance intensity heat**. Verify a coherent periodic heat response away from edges. Compare unprocessed view and a uniform lighting flicker control.
+- Repeat with a near-IR-sensitive camera under controlled, appropriately safe illumination when available. Do not treat apparent skin pulsation as a clinical rate or vital-sign measurement.

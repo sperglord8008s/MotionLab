@@ -8,7 +8,8 @@ final class Profiles {
     static final String[] NAMES={"General / balanced","Machinery / rotating (slow)","Structural / deflection","Structural / vibration","Fine mechanical vibration","Biological / pulse","Biological / respiration","Airflow / flexible material","Tripod / maximum sensitivity","Handheld / robust","Motion Chroma / mechanical","Edge Vision / illustration","MEMAD / reference look","MEMAD / chrominance only",
 "Motion-only / MEMAD on black","Motion-only / natural on black",
 "Adaptive foreground / matte","Motion mask / diagnostics","Motion-only / phase amplified",
-"Eulerian / colour pulse","Eulerian / slow colour changes","Eulerian / colour motion on black"};
+"Eulerian / colour pulse","Eulerian / slow colour changes","Eulerian / colour motion on black",
+"Near-IR reflectance / luminance bandpass"};
     // gain, low Hz, high Hz, noise, denoise, limit, levels, long edge; stabilization, smoothing
     static final float[][] VALUES={
         {12,.3f,4,3,.20f,1,3,480,1,1},
@@ -32,7 +33,8 @@ final class Profiles {
         {16,.3f,4,2,.08f,.9f,4,480,1,1},
         {0,.7f,2.5f,2,0,1,3,480,1,1},
         {0,.10f,.7f,2,0,1,3,480,1,1},
-        {0,.4f,5,2,0,1,3,480,1,1}
+        {0,.4f,5,2,0,1,3,480,1,1},
+        {0,.7f,3,2,0,1,3,480,1,1}
     };
     static final String[] NOTES={
         "General exploratory use.",
@@ -56,7 +58,8 @@ final class Profiles {
         "Run phase magnification first, then reveal only regions in the independently determined temporal motion mask. Best with steady lighting and tripod.",
         "True causal temporal colour bandpass in YUV, with 0.7–2.5 Hz colour-only gain. Not a medical pulse monitor.",
         "A longer-term 0.10–0.7 Hz chrominance band for slow changes; requires a stable camera and longer capture.",
-        "Band-limited colour and subtle luma changes, then independently isolated moving regions on black. Small components and holes are optionally cleaned."
+        "Band-limited colour and subtle luma changes, then independently isolated moving regions on black. Small components and holes are optionally cleaned.",
+        "Edge-independent temporal luminance for a separately illuminated mono/near-IR camera; requires stable lighting/exposure. Not a cardiovascular diagnostic instrument."
     };
     static JSONObject save(Engine.Config c,int size,String name)throws Exception{
         JSONObject j=new JSONObject();j.put("schema",1);j.put("name",name);j.put("liveSize",size);
@@ -64,7 +67,7 @@ final class Profiles {
             if(!allowed(field))continue;j.put(field.getName(),field.get(c));
         }return j;
     }
-    static boolean allowed(Field f){return !Modifier.isStatic(f.getModifiers())&&!f.getName().equals("generation")&&(f.getType()==boolean.class||f.getType()==int.class||f.getType()==float.class);}
+    static boolean allowed(Field f){return !Modifier.isStatic(f.getModifiers())&&!f.getName().equals("generation")&&(f.getType()==boolean.class||f.getType()==int.class||f.getType()==float.class||f.getType()==String.class);}
     static JSONObject preset(int index)throws Exception{
         Engine.Config c=new Engine.Config();float[] p=VALUES[index];c.gain=p[0];c.low=p[1];c.high=p[2];c.noise=p[3];c.dn=p[4];c.phaseLimit=p[5];c.levels=(int)p[6];c.stab=p[8]>0;c.smooth=p[9]>0;
         if(index==10){c.view=5;c.detectThreshold=2;c.detectGain=8;c.detectHold=.2f;c.detectBaseDim=.46f;c.detectEdgeFloor=7;}
@@ -79,7 +82,7 @@ final class Profiles {
             c.memadGain=6;c.memadBackground=0;
             c.phase=index==18;
         }
-        if(index>=19){
+        if(index>=19&&index<=21){
             c.view=index==21?17:15;c.phase=false;c.denoise=false;
             c.eulerChannels=index==21?2:0;c.eulerLow=index==19?.7f:index==20?.1f:.4f;
             c.eulerHigh=index==19?2.5f:index==20?.7f:5f;
@@ -87,6 +90,12 @@ final class Profiles {
             c.eulerNoiseGate=.8f;c.eulerSpatialSmooth=true;
             if(index==21){c.isolationMethod=0;c.isolationThreshold=5;c.isolationSupport=1;
                 c.isolationMinArea=4;c.isolationHoleArea=9;c.isolationHold=.12f;}
+        }
+        if(index==22){
+            c.view=15;c.phase=false;c.denoise=false;c.stab=false;
+            c.eulerChannels=EulerianColor.LUMA;c.eulerLow=.7f;c.eulerHigh=3;
+            c.eulerY=18;c.eulerU=0;c.eulerV=0;c.eulerNoiseGate=.15f;
+            c.eulerSpatialSmooth=true;c.detectThreshold=.5f;c.detectGain=12;
         }
         JSONObject j=save(c,(int)p[7],NAMES[index]);j.put("note",NOTES[index]);return j;
     }
@@ -97,10 +106,19 @@ final class Profiles {
     static int apply(JSONObject j,Engine.Config dest)throws Exception{
         if(j.getInt("schema")!=1)throw new IllegalArgumentException("Unknown profile schema");
         Engine.Config c=new Engine.Config();
-        for(String k:new String[]{"stab","denoise","phase","reliability","smooth","mono","eulerSpatialSmooth","sceneStyle","cameraAeLock","cameraAwbLock"}){Field f=Engine.Config.class.getDeclaredField(k);if(j.has(k))f.setBoolean(c,j.getBoolean(k));}
+        for(String k:new String[]{"stab","denoise","phase","reliability","smooth","mono","eulerSpatialSmooth","sceneStyle","cameraAeLock","cameraAwbLock","cameraTorch","cameraManual","cameraReduceIsp"}){Field f=Engine.Config.class.getDeclaredField(k);if(j.has(k))f.setBoolean(c,j.getBoolean(k));}
         c.gain=(float)number(j,"gain",c.gain,0,100);c.low=(float)number(j,"low",c.low,.05,5);c.high=(float)number(j,"high",c.high,.1,25);
         c.noise=(float)number(j,"noise",c.noise,.5,20);c.dn=(float)number(j,"dn",c.dn,0,1);c.block=(float)number(j,"block",c.block,0,1);c.blockThreshold=(float)number(j,"blockThreshold",c.blockThreshold,2,40);c.phaseLimit=(float)number(j,"phaseLimit",c.phaseLimit,.1,3);c.crop=(float)number(j,"crop",c.crop,0,.25);
         c.grid=integer(j,"grid",c.grid,4,32);c.levels=integer(j,"levels",c.levels,1,6);c.view=integer(j,"view",c.view,0,17);
+        c.cameraBackend=integer(j,"cameraBackend",c.cameraBackend,0,1);
+        c.cameraIso=integer(j,"cameraIso",c.cameraIso,25,12800);
+        c.cameraExposureMs=(float)number(j,"cameraExposureMs",c.cameraExposureMs,.1,1000);
+        c.cameraId=j.optString("cameraId","");
+        if(c.cameraId.length()>128)
+            throw new IllegalArgumentException("Camera identifier too long");
+        for(int i=0;i<c.cameraId.length();i++)
+            if(Character.isISOControl(c.cameraId.charAt(i)))
+                throw new IllegalArgumentException("Invalid camera identifier control character");
         c.sceneId=integer(j,"sceneId",c.sceneId,-1,SceneStyleCatalog.SCENES.length-1);
         c.sceneEngine=integer(j,"sceneEngine",c.sceneEngine,0,2);
         c.styleId=integer(j,"styleId",c.styleId,0,SceneStyleCatalog.STYLES.length-1);c.threads=integer(j,"threads",c.threads,1,16);c.backend=integer(j,"backend",c.backend,0,1);c.registrationSize=integer(j,"registrationSize",c.registrationSize,120,640);c.registrationIterations=integer(j,"registrationIterations",c.registrationIterations,5,60);

@@ -24,7 +24,7 @@ public final class SceneStyleTest {
         int[] groups=new int[3];
         HashSet<String> names=new HashSet<>();
         for(SceneStyleCatalog.Scene s:SceneStyleCatalog.SCENES){
-            check(s.profile>=0&&s.profile<22,"Scene uses an existing technical processing preset");
+            check(s.profile>=0&&s.profile<23,"Scene uses an existing technical processing preset");
             check(s.engine>=0&&s.engine<3,"Scene uses valid processing engine");
             check(!s.name.isEmpty()&&!s.description.isEmpty()&&!s.note.isEmpty(),"Scene documents purpose and limitations");
             check(names.add(s.name),"Scene name is unique");
@@ -59,6 +59,13 @@ public final class SceneStyleTest {
             for(int k=3;k<a.length;k+=4)if(u(a[k])!=255)throw new AssertionError("Style damaged alpha "+style);
         }
         check(Arrays.equals(orig,base),"Style processing does not modify scene source");
+        byte[] flatChange=rgba(w,h,100);
+        flatChange[4*(w*2+2)]=(byte)151;
+        byte[] flatSource=rgba(w,h,100);
+        float[] flat=new float[n];Arrays.fill(flat,100);
+        SceneStyleRenderer.render(flatSource,flatChange,flat,w,h,18,null,12,.5f,12,1,.5f);
+        check(u(flatChange[4*(w*2+2)+2])!=100,
+            "edge-free reflectance heat detects temporal luminance change on flat region");
         byte[] rawNatural=change.clone();
         int originalCount=SceneStyleRenderer.render(base,rawNatural,clean,w,h,0,null,8,1,4,1,.3f);
         check(originalCount==0&&Arrays.equals(rawNatural,change),

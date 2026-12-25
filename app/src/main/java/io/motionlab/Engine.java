@@ -12,6 +12,11 @@ final class Engine {
         volatile boolean stab=true, denoise=true, phase=true, reliability=true, smooth=true, mono=false;
         // Camera2 lock requests are opt-in; an unsupported device remains in auto.
         volatile boolean cameraAeLock=false,cameraAwbLock=false;
+        // CameraX is the default; direct Camera2 YUV is optional on any device.
+        volatile int cameraBackend=0,cameraIso=400;
+        volatile float cameraExposureMs=10;
+        volatile boolean cameraTorch=false,cameraManual=false,cameraReduceIsp=false;
+        volatile String cameraId=""; // Device-provided opaque ID; never assume fixed numbering.
         // Separate axes: Scene chooses signal engine, Style chooses output rendering.
         // Legacy technical profiles are unchanged while sceneStyle=false.
         volatile boolean sceneStyle=false;
