@@ -48,7 +48,7 @@ public class MainActivity extends ComponentActivity {
         initialized=OpenCVLoader.initLocal();
         LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(0xff101318);root.setPadding(dp(10),dp(8),dp(10),dp(8));
         root.setOnApplyWindowInsetsListener((v,in)->{v.setPadding(dp(10)+in.getSystemWindowInsetLeft(),dp(8)+in.getSystemWindowInsetTop(),dp(10)+in.getSystemWindowInsetRight(),dp(8)+in.getSystemWindowInsetBottom());return in;});
-        TextView title=label("MOTIONLAB / 0.2.1  •  COMPUTE",18);root.addView(title);
+        TextView title=label("MOTIONLAB / 0.2.2  •  COMPUTE",18);root.addView(title);
         LinearLayout bar=new LinearLayout(this);root.addView(bar);
         button(bar,"Camera",()->{paused=false;startCamera();});button(bar,"Open video",()->pickVideo(false));
         button(bar,"Pause",()->{paused=!paused;if(!paused)cfg.generation++;diagnostics.setText(paused?"Paused":"Resuming…");});button(bar,"Reset",()->{cfg.generation++;});
@@ -71,9 +71,16 @@ public class MainActivity extends ComponentActivity {
         slider("CPU threads",1,16,cfg.threads,1,v->cfg.threads=(int)v,"OpenCV thread limit and parallel phase row workers. Use eight on an eight-core phone; more can reduce throughput.");
         slider("Registration long edge (px)",120,640,cfg.registrationSize,10,v->{cfg.registrationSize=(int)v;cfg.generation++;},"Whole-frame rigid fit resolution. Higher improves spatial precision, but costs more compute.");
         slider("ECC iteration limit",5,60,cfg.registrationIterations,1,v->cfg.registrationIterations=(int)v,"Maximum whole-frame fit iterations per frame.");
-        spinner("Display",new String[]{"Amplified","Aligned original","Stabilized + clean","Split original / result","Amplification residual (grey = zero)"},cfg.view,i->cfg.view=i);
+        spinner("Display",new String[]{"Amplified","Aligned original","Stabilized + clean","Split original / result","Amplification residual (grey = zero)","Motion Chroma — red/cyan detection","Motion Glow — dark background","Motion Heatmap — activity","Edge Vision — stylised, NOT motion detection"},cfg.view,i->cfg.view=i);
         spinner("Live processing long edge (px)",new String[]{"240 — speed","360 — balanced","480 — detail","720 — high detail","Native — slow"},sizeIndex(liveSize),i->{liveSize=new int[]{240,360,480,720,0}[i];});
-        controls.addView(label("Residual is signed difference: neutral grey means no current amplification. Start in Amplified or Split view.",12));
+        controls.addView(label("Motion Chroma uses the amplified-minus-stabilized luminance residual. Warm/cool colours mean brighter/darker fringe, NOT a physical motion direction. Edge Vision is a stylistic edge filter that also lights up static details.",12));
+        slider("Detection threshold (luma)",0,25,cfg.detectThreshold,.5f,v->cfg.detectThreshold=v,"Minimum signed amplified luminance residual, after edge-strength gating. Higher rejects camera/codec noise at the expense of small movements.");
+        slider("Detection visibility gain",.5f,20,cfg.detectGain,.5f,v->cfg.detectGain=v,"Visualization brightness only, independent of the actual motion magnification gain. Does not improve measurement accuracy.");
+        slider("Detection hold / decay (seconds)",0,1.5f,cfg.detectHold,.05f,v->cfg.detectHold=v,"Half-life of luminous motion fringes. Zero shows instantaneous motion; longer hold creates trails and may conceal precise timing.");
+        slider("Edge selectivity (luma gradient)",.5f,40,cfg.detectEdgeFloor,.5f,v->cfg.detectEdgeFloor=v,"Lower shows weakly textured areas, but increases false positives. Higher limits coloured detection to high-contrast edges.");
+        slider("Overlay strength (%)",0,100,cfg.detectOpacity*100,1,v->cfg.detectOpacity=v/100,"How strongly the colour-coded signal is mixed into the source image.");
+        slider("Background darkening (%)",0,100,cfg.detectBaseDim*100,1,v->cfg.detectBaseDim=v/100,"Darkens the source view for bright contours, similar to the reference example. Motion Glow always uses black.");
+        controls.addView(label("Detection views are visual interpretations, not calibrated displacement measurements. Compare against Aligned original and inspect frequency and fit diagnostics.",12));
         toggle("Whole-frame rigid stabilization",cfg.stab,b->{cfg.stab=b;cfg.generation++;},"Global X/Y translation and rotation; fixed crop. No mesh, perspective change, or local displacement field.");
         slider("Crop per edge (%)",0,25,cfg.crop*100,1,v->{cfg.crop=v/100;cfg.generation++;},"Reserve border for the rigid transform. Larger margins tolerate greater shake, but reduce the field of view.");
         toggle("Temporal luma denoise",cfg.denoise,b->{cfg.denoise=b;cfg.generation++;},"After stabilization; motion-gated temporal IIR. Disable when testing the smallest signals.");

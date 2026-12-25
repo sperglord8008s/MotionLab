@@ -2,5 +2,6 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
-javac -d "$d" app/src/main/java/io/motionlab/Signal.java tests/SignalTest.java
+javac -d "$d" app/src/main/java/io/motionlab/Signal.java tests/SignalTest.java app/src/main/java/io/motionlab/DetectionVisual.java tests/DetectionVisualTest.java
 java -cp "$d" io.motionlab.SignalTest
+java -cp "$d" io.motionlab.DetectionVisualTest

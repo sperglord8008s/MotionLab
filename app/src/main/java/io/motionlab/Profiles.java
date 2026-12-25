@@ -5,7 +5,7 @@ import java.lang.reflect.Modifier;
 
 /** Versioned settings plus application-specific starting points. */
 final class Profiles {
-    static final String[] NAMES={"General / balanced","Machinery / rotating (slow)","Structural / deflection","Structural / vibration","Fine mechanical vibration","Biological / pulse","Biological / respiration","Airflow / flexible material","Tripod / maximum sensitivity","Handheld / robust"};
+    static final String[] NAMES={"General / balanced","Machinery / rotating (slow)","Structural / deflection","Structural / vibration","Fine mechanical vibration","Biological / pulse","Biological / respiration","Airflow / flexible material","Tripod / maximum sensitivity","Handheld / robust","Motion Chroma / mechanical","Edge Vision / illustration"};
     // gain, low Hz, high Hz, noise, denoise, limit, levels, long edge; stabilization, smoothing
     static final float[][] VALUES={
         {12,.3f,4,3,.20f,1,3,480,1,1},
@@ -17,7 +17,9 @@ final class Profiles {
         {10,.10f,.7f,2,.10f,.75f,4,480,1,1},
         {8,.2f,5,2,.08f,.65f,4,480,1,1},
         {30,.15f,5,1.5f,.04f,.8f,4,720,0,1},
-        {6,.5f,3,4,.25f,.5f,3,360,1,1}
+        {6,.5f,3,4,.25f,.5f,3,360,1,1},
+        {18,.4f,8,2,.12f,.8f,4,480,1,1},
+        {0,.3f,4,3,0,1,3,480,0,1}
     };
     static final String[] NOTES={
         "General exploratory use.",
@@ -29,7 +31,9 @@ final class Profiles {
         "Slow breathing-related motion. Use a stable camera and reference; not a respiratory monitor.",
         "Flutter or flexible parts; visible texture is required. Not a direct measurement of air velocity.",
         "Rigid tripod only. Stabilization off preserves global displacement; check noise and clipping.",
-        "Moderate gain and stronger noise suppression. Handheld shake, parallax and rolling shutter can still invalidate results."
+        "Moderate gain and stronger noise suppression. Handheld shake, parallax and rolling shutter can still invalidate results.",
+        "Red/cyan motion fringes on a darkened view. Colours encode signed luma residual, not velocity direction; static edges require no highlighting.",
+        "Stylised luminous contour view like the example screenshot. It highlights static edges too: NOT a motion detector."
     };
     static JSONObject save(Engine.Config c,int size,String name)throws Exception{
         JSONObject j=new JSONObject();j.put("schema",1);j.put("name",name);j.put("liveSize",size);
@@ -40,6 +44,8 @@ final class Profiles {
     static boolean allowed(Field f){return !Modifier.isStatic(f.getModifiers())&&!f.getName().equals("generation")&&(f.getType()==boolean.class||f.getType()==int.class||f.getType()==float.class);}
     static JSONObject preset(int index)throws Exception{
         Engine.Config c=new Engine.Config();float[] p=VALUES[index];c.gain=p[0];c.low=p[1];c.high=p[2];c.noise=p[3];c.dn=p[4];c.phaseLimit=p[5];c.levels=(int)p[6];c.stab=p[8]>0;c.smooth=p[9]>0;
+        if(index==10){c.view=5;c.detectThreshold=2;c.detectGain=8;c.detectHold=.2f;c.detectBaseDim=.46f;c.detectEdgeFloor=7;}
+        if(index==11){c.view=8;c.phase=false;c.detectGain=9;c.detectOpacity=.95f;c.detectBaseDim=.55f;c.detectEdgeFloor=5;}
         JSONObject j=save(c,(int)p[7],NAMES[index]);j.put("note",NOTES[index]);return j;
     }
     static double number(JSONObject j,String k,double fallback,double lo,double hi)throws Exception{
@@ -52,7 +58,13 @@ final class Profiles {
         for(String k:new String[]{"stab","denoise","phase","reliability","smooth","mono"}){Field f=Engine.Config.class.getDeclaredField(k);if(j.has(k))f.setBoolean(c,j.getBoolean(k));}
         c.gain=(float)number(j,"gain",c.gain,0,100);c.low=(float)number(j,"low",c.low,.05,5);c.high=(float)number(j,"high",c.high,.1,25);
         c.noise=(float)number(j,"noise",c.noise,.5,20);c.dn=(float)number(j,"dn",c.dn,0,1);c.block=(float)number(j,"block",c.block,0,1);c.blockThreshold=(float)number(j,"blockThreshold",c.blockThreshold,2,40);c.phaseLimit=(float)number(j,"phaseLimit",c.phaseLimit,.1,3);c.crop=(float)number(j,"crop",c.crop,0,.25);
-        c.grid=integer(j,"grid",c.grid,4,32);c.levels=integer(j,"levels",c.levels,1,6);c.view=integer(j,"view",c.view,0,4);c.threads=integer(j,"threads",c.threads,1,16);c.backend=integer(j,"backend",c.backend,0,1);c.registrationSize=integer(j,"registrationSize",c.registrationSize,120,640);c.registrationIterations=integer(j,"registrationIterations",c.registrationIterations,5,60);
+        c.grid=integer(j,"grid",c.grid,4,32);c.levels=integer(j,"levels",c.levels,1,6);c.view=integer(j,"view",c.view,0,8);c.threads=integer(j,"threads",c.threads,1,16);c.backend=integer(j,"backend",c.backend,0,1);c.registrationSize=integer(j,"registrationSize",c.registrationSize,120,640);c.registrationIterations=integer(j,"registrationIterations",c.registrationIterations,5,60);
+        c.detectThreshold=(float)number(j,"detectThreshold",c.detectThreshold,0,25);
+        c.detectGain=(float)number(j,"detectGain",c.detectGain,.5,20);
+        c.detectHold=(float)number(j,"detectHold",c.detectHold,0,1.5);
+        c.detectEdgeFloor=(float)number(j,"detectEdgeFloor",c.detectEdgeFloor,.5,40);
+        c.detectOpacity=(float)number(j,"detectOpacity",c.detectOpacity,0,1);
+        c.detectBaseDim=(float)number(j,"detectBaseDim",c.detectBaseDim,0,1);
         int size=integer(j,"liveSize",480,0,720);
         if(c.grid!=4&&c.grid!=8&&c.grid!=16&&c.grid!=32)throw new IllegalArgumentException("Invalid grid");
         if(size!=0&&size!=240&&size!=360&&size!=480&&size!=720)throw new IllegalArgumentException("Invalid resolution");
