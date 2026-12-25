@@ -21,3 +21,12 @@ Report any crash with the exact APK version, Scene, Style, source type, last few
 - In Camera2 mode test standard white torch, AE/AWB locks, manual ISO/exposure and NR/edge OFF requests separately. Request only supported values and observe diagnostics. Dedicated IR emitters may be inaccessible.
 - Use a flat, steadily illuminated grayscale patch with subtle modulated intensity, then Scene **Near-IR reflectance variations** and Style **Reflectance intensity heat**. Verify a coherent periodic heat response away from edges. Compare unprocessed view and a uniform lighting flicker control.
 - Repeat with a near-IR-sensitive camera under controlled, appropriately safe illumination when available. Do not treat apparent skin pulsation as a clinical rate or vital-sign measurement.
+
+## Signal Inspector acceptance checks — v0.3.2
+
+1. With **CameraX** and then **direct Camera2 YUV**, enable Signal Inspector in Capture. Place ROI over a flat patch by tapping the preview; verify the visual marker and numerical ROI/reference values change appropriately. The marker should NOT appear in exported PNG/MP4.
+2. Select a uniform static surface. Toggle an overhead light slowly. The global reference should move alongside the ROI; the normalized trace should be much less affected by uniform intensity changes. Separate local shading is **not** expected to cancel.
+3. Use a safe, visible intensity-modulated light source with a known 1–2 Hz frequency. Compare the reported dominant spectral component after ~8–15 seconds to an independently known source frequency. Do not infer physiological measurements from skin without controlled validation.
+4. Change camera, source resolution or reopen the source: the probe should reset rather than mixing unrelated sensor histories. Source timestamps and preview rotation must not invert/shift the intended ROI.
+5. In Capture, copy CSV trace and check monotonic `t_seconds` and non-empty ROI/reference values. Exported files must remain unaffected by the screen-only marker. Check that imported files still work even with the probe enabled; the probe only analyses live-camera frames.
+6. Challenge clipping (near-white saturated patch), a low-light/noisy patch, handheld motion and unstable FPS. Inspect warnings for saturation, weak peaks, aliasing and irregular timing.

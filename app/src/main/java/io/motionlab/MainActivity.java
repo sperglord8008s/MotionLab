@@ -50,6 +50,11 @@ public class MainActivity extends ComponentActivity {
             pixels=p;this.w=w;this.h=h;rotation=r;this.token=token;this.ns=ns;this.format=format;}
     }
     ProcessCameraProvider provider; androidx.camera.core.Camera boundCamera; Camera2Source directCamera;
+    final SignalProbe signalProbe=new SignalProbe();
+    ProbeOverlay probeOverlay;
+    ProbePlot probePlot;
+    TextView probeText;
+    long probeUiUpdateMs=0;
     boolean aeLockSupported=false,awbLockSupported=false;
     volatile String cameraLockStatus="Camera AE/AWB: auto";
     ImageView image; TextView diagnostics, selectionLabel;
@@ -78,7 +83,7 @@ public class MainActivity extends ComponentActivity {
         masthead.addView(brandIcon,new LinearLayout.LayoutParams(dp(42),dp(42)));
         LinearLayout brandCopy=new LinearLayout(this);brandCopy.setPadding(dp(8),0,0,0);
         brandCopy.setOrientation(LinearLayout.VERTICAL);masthead.addView(brandCopy,new LinearLayout.LayoutParams(0,-2,1));
-        TextView title=label("MotionLab  ·  v0.3.1",19);title.setTypeface(null,Typeface.BOLD);
+        TextView title=label("MotionLab  ·  v0.3.2",19);title.setTypeface(null,Typeface.BOLD);
         title.setTextColor(0xfff3f9fc);brandCopy.addView(title);
         TextView strap=label("Motion  /  Colour  /  Isolation",11);strap.setTextColor(0xff8fe4dc);brandCopy.addView(strap);
         TextView about=label("ⓘ",25);about.setContentDescription("About and licenses");
@@ -86,7 +91,26 @@ public class MainActivity extends ComponentActivity {
         LinearLayout bar=new LinearLayout(this);root.addView(bar);
         button(bar,"Camera",()->{paused=false;startCamera();});button(bar,"Open video",()->pickVideo(false));
         button(bar,"Pause",()->{paused=!paused;if(!paused)cfg.generation++;setDiagnostics(paused?"Paused":"Resuming…");});button(bar,"Reset",()->{cfg.generation++;});
-        image=new ImageView(this);image.setScaleType(ImageView.ScaleType.FIT_CENTER);image.setBackgroundColor(0xff000000);root.addView(image,new LinearLayout.LayoutParams(-1,0,1));
+        android.widget.FrameLayout preview=new android.widget.FrameLayout(this);
+        root.addView(preview,new LinearLayout.LayoutParams(-1,0,1));
+        image=new ImageView(this);image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        image.setBackgroundColor(0xff000000);
+        preview.addView(image,new android.widget.FrameLayout.LayoutParams(-1,-1));
+        probeOverlay=new ProbeOverlay(this);
+        preview.addView(probeOverlay,new android.widget.FrameLayout.LayoutParams(-1,-1));
+        image.setOnTouchListener((v,event)->{
+            if(!cfg.probeEnabled)return false;
+            if(event.getAction()==android.view.MotionEvent.ACTION_DOWN)return true;
+            if(event.getAction()==android.view.MotionEvent.ACTION_UP){
+                if(probeOverlay.setFromTouch(event.getX(),event.getY())){
+                    cfg.probeX=probeOverlay.x;cfg.probeY=probeOverlay.y;
+                    signalProbe.reset();markModified();
+                    Toast.makeText(this,"Signal ROI moved · history cleared",Toast.LENGTH_SHORT).show();
+                }
+                return true;
+            }
+            return true;
+        });
         image.setOnClickListener(v->{
             boolean show=scroll.getVisibility()!=View.VISIBLE;
             scroll.setVisibility(show?View.VISIBLE:View.GONE);
@@ -162,6 +186,7 @@ public class MainActivity extends ComponentActivity {
     }
     void showTab(int page){
         activeTab=Math.max(0,Math.min(2,page));
+        probeText=null;probePlot=null;
         controls.removeAllViews();activeGroup=controls;expertSections.clear();expertHeaders.clear();expertSectionNames.clear();
         for(int i=0;i<tabButtons.length;i++){
             Button button=tabButtons[i];if(button==null)continue;
@@ -319,6 +344,7 @@ public class MainActivity extends ComponentActivity {
         LinearLayout additional=new LinearLayout(this);controls.addView(additional);
         button(additional,"22 technical presets",this::choosePreset);
         button(additional,"8 classic looks",this::chooseClassicLook);
+        button(additional,"Signal Inspector",()->showTab(2));
         LinearLayout tuneBar=new LinearLayout(this);controls.addView(tuneBar);
         button(tuneBar,quickTuneExpanded?"Hide Quick Tune ▲":"Quick Tune ▼",()->{
             quickTuneExpanded=!quickTuneExpanded;showTab(0);
@@ -478,6 +504,60 @@ public class MainActivity extends ComponentActivity {
             Toast.makeText(this,item.title+" applied",Toast.LENGTH_SHORT).show();
         }catch(Exception e){failure(e,source);}
     }
+    void syncProbeOverlay(){
+        if(probeOverlay==null)return;
+        int w=lastImage==null?0:lastImage.getWidth();
+        int h=lastImage==null?0:lastImage.getHeight();
+        probeOverlay.configure(cfg.probeEnabled,cfg.probeX,cfg.probeY,cfg.probeSize,w,h);
+    }
+    void configureProbe(boolean on){
+        cfg.probeEnabled=on;
+        signalProbe.reset();syncProbeOverlay();
+        if(probeText!=null)probeText.setText(on?
+            "Collecting raw camera samples · tap the preview to move the ROI.":
+            "Signal Inspector disabled. Enable to sample raw incoming camera frames.");
+    }
+    void copyProbeCsv(){
+        String csv=signalProbe.csv();
+        android.content.ClipboardManager clipboard=
+            (android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
+        if(clipboard==null){info("Clipboard service unavailable");return;}
+        clipboard.setPrimaryClip(android.content.ClipData.newPlainText(
+            "MotionLab unamplified signal probe",csv));
+        Toast.makeText(this,"Signal trace copied as CSV",Toast.LENGTH_SHORT).show();
+    }
+    void buildSignalInspector(){
+        section("Signal Inspector · unamplified data",
+            "Time trace, reference correction, periodic peak and CSV · works with any camera",true);
+        toggle("Enable independent signal probe",cfg.probeEnabled,this::configureProbe,
+            "Measures the original incoming camera values, before enhancement. On direct Camera2 the native 8-bit Y plane is sampled; CameraX uses 8-bit RGB luminance. It is not Bayer RAW, pulse oximetry or a validated heart-rate monitor. Tap the live preview to reposition the ROI.");
+        slider("Probe ROI size (fraction of short edge)",.04f,.50f,cfg.probeSize,.01f,
+            v->{cfg.probeSize=v;signalProbe.reset();syncProbeOverlay();},
+            "Width of square ROI as a fraction of the shorter display dimension. Larger regions average out noise but may mix unrelated surfaces.");
+        slider("Probe ROI X position",.02f,.98f,cfg.probeX,.01f,
+            v->{cfg.probeX=v;signalProbe.reset();syncProbeOverlay();},
+            "Position along the displayed frame from left (0) to right (1). Tapping the preview is easier; this slider also works with accessibility tools.");
+        slider("Probe ROI Y position",.02f,.98f,cfg.probeY,.01f,
+            v->{cfg.probeY=v;signalProbe.reset();syncProbeOverlay();},
+            "Position from displayed top (0) to bottom (1). Sampled source coordinates account for camera quarter-turn rotation.");
+        LinearLayout actions=new LinearLayout(this);target().addView(actions);
+        button(actions,"Reset trace",()->{signalProbe.reset();probeUiUpdateMs=0;
+            if(probePlot!=null)probePlot.setReport(signalProbe.report());});
+        button(actions,"Copy CSV trace",this::copyProbeCsv);
+        probeText=label(cfg.probeEnabled?"Collecting signal · preview taps select ROI":
+            "Enable to inspect independent raw signal",12);
+        probeText.setTextColor(0xffa9eddd);
+        probeText.setMinLines(3);probeText.setMaxLines(4);
+        probeText.setEllipsize(TextUtils.TruncateAt.END);
+        target().addView(probeText,new LinearLayout.LayoutParams(-1,dp(90)));
+        probePlot=new ProbePlot(this);
+        target().addView(probePlot,new LinearLayout.LayoutParams(-1,dp(140)));
+        target().addView(label(
+            "The graph shows detrended log(ROI/reference) intensity, not the amplified video. A spectral peak can come from lighting flicker, motion, sensor noise or aliasing. The strongest component is NOT necessarily a biological pulse. Only live-camera source frames are analysed in this release.",12));
+        syncProbeOverlay();
+        if(cfg.probeEnabled){SignalProbe.Report r=signalProbe.report();
+            probeText.setText(r.text());probePlot.setReport(r);}
+    }
     void buildCapture(){
         activeGroup=controls;
         TextView title=label("Capture & export",21);title.setTextColor(0xfff5f8ff);controls.addView(title);
@@ -489,6 +569,7 @@ public class MainActivity extends ComponentActivity {
         LinearLayout camera=new LinearLayout(this);target().addView(camera);
         button(camera,"Flip camera",this::flipCamera);
         button(camera,"480p / 720p",()->{resolution=resolution==640?1280:640;startCamera();});
+        buildSignalInspector();
         section("Camera source, sensor & illumination",
             "CameraX RGBA fallback or direct Camera2 YUV; exact IDs, RAW capability report and controls",true);
         spinner("Camera processing source",new String[]{
@@ -849,6 +930,7 @@ public class MainActivity extends ComponentActivity {
             requestPermissions(new String[]{Manifest.permission.CAMERA},10);return;
         }
         stopRecording();fileMode=false;boundCamera=null;
+        signalProbe.reset();
         int token=++source;latest.set(null);cfg.generation++;
         setDiagnostics("Opening direct Camera2 YUV…");
         if(provider!=null)provider.unbindAll();
@@ -891,6 +973,7 @@ public class MainActivity extends ComponentActivity {
         if(directCamera!=null)directCamera.stop();
         if(!initialized)return;if(checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.CAMERA},10);return;}
         stopRecording();fileMode=false;boundCamera=null;cameraLockStatus="Camera initializing";
+        signalProbe.reset();
         int token=++source;latest.set(null);cfg.generation++;setDiagnostics("Starting camera…");
         com.google.common.util.concurrent.ListenableFuture<ProcessCameraProvider> future=ProcessCameraProvider.getInstance(this);
         future.addListener(()->{try{if(token!=source)return;provider=future.get();provider.unbindAll();ImageAnalysis.Builder builder=new ImageAnalysis.Builder().setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888).setTargetResolution(new Size(resolution,resolution==640?480:720));
@@ -932,6 +1015,13 @@ public class MainActivity extends ComponentActivity {
             try{
                 Packet p=latest.getAndSet(null);
                 if(p==null||paused||p.token!=source)return;
+                if(cfg.probeEnabled&&!fileMode){
+                    try{signalProbe.add(p.pixels,p.w,p.h,p.format,p.rotation,p.ns,
+                        cfg.probeX,cfg.probeY,cfg.probeSize);}
+                    catch(IllegalArgumentException ex){
+                        android.util.Log.w("MotionLab","Signal sample dropped",ex);
+                    }
+                }
                 Mat raw=new Mat(p.h,p.w,CvType.CV_8UC4),small=new Mat(),rot=new Mat(),packed=new Mat();
                 try{
                     if(p.format==1){
@@ -964,12 +1054,22 @@ public class MainActivity extends ComponentActivity {
             else if(req==25&&pendingVideo!=null){File file=pendingVideo;new Thread(()->{try(InputStream in=new FileInputStream(file);OutputStream out=getContentResolver().openOutputStream(uri)){if(out==null)throw new IOException("Cannot open MP4 output");byte[] buf=new byte[262144];int n;while((n=in.read(buf))!=-1)out.write(buf,0,n);runOnUiThread(()->{if(pendingVideo==file){pendingVideo=null;file.delete();}Toast.makeText(this,"MP4 saved",Toast.LENGTH_SHORT).show();});}catch(Exception e){failure(e,source);}},"MotionLab-save").start();}
         }catch(Exception e){failure(e,source);}
     }
-    void openVideo(Uri uri,boolean export){if(directCamera!=null)directCamera.stop();if(!initialized)return;if(export&&!beginRecording(true))return;fileMode=true;int token=++source;latest.set(null);paused=false;cfg.generation++;if(provider!=null)provider.unbindAll();boundCamera=null;
+    void openVideo(Uri uri,boolean export){signalProbe.reset();if(directCamera!=null)directCamera.stop();if(!initialized)return;if(export&&!beginRecording(true))return;fileMode=true;int token=++source;latest.set(null);paused=false;cfg.generation++;if(provider!=null)provider.unbindAll();boundCamera=null;
     cameraLockStatus="Local file: camera lock N/A";setDiagnostics("Decoding local file…");worker.execute(()->{MediaMetadataRetriever r=new MediaMetadataRetriever();try{r.setDataSource(this,uri);String count=r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_FRAME_COUNT),dur=r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);int frames=Integer.parseInt(count);double seconds=Double.parseDouble(dur)/1000;double rate=frames/seconds;if(rate<=0||!Double.isFinite(rate))throw new IllegalArgumentException("Missing video frame timing");
         for(int index=0;index<frames&&token==source;index++){while(paused&&token==source)Thread.sleep(80);if(token!=source)break;long wall=System.nanoTime();Bitmap b=r.getFrameAtIndex(index);if(b==null)throw new IllegalStateException("Decode failed at "+index);int w=b.getWidth(),h=b.getHeight();float s=cfg.block>0||liveSize==0?1:Math.min(1,(float)liveSize/Math.max(w,h));if(s<1){Bitmap scaled=Bitmap.createScaledBitmap(b,Math.max(32,Math.round(w*s)),Math.max(32,Math.round(h*s)),true);if(scaled!=b)b.recycle();b=scaled;}Mat m=new Mat();try{Utils.bitmapToMat(b,m);long ns=Math.round((index+1)*1e9/rate);show(engine.process(m,ns),token,ns);}finally{m.release();b.recycle();}long delay=Math.round(1000/rate)-(System.nanoTime()-wall)/1_000_000;if(!export&&delay>0)Thread.sleep(delay);}
         if(token==source)runOnUiThread(()->setDiagnostics(fullDiagnostics+" • end of file (nominal CFR timing)"));
     }catch(Exception e){failure(e,token);}finally{if(token==source)stopRecording();try{r.release();}catch(Exception ignored){}}});}
-    void show(Engine.Result r,int token,long ns){VideoExport x=recording;if(x!=null&&token==source)x.offer(r.bitmap,ns);long now=System.nanoTime();if(lastWall!=0){double f=1e9/(now-lastWall);renderFps=renderFps==0?f:renderFps*.9+f*.1;}lastWall=now;String extra=String.format(Locale.US," • %.1f processing fps",renderFps);if(android.os.Build.VERSION.SDK_INT>=29){android.os.PowerManager pm=(android.os.PowerManager)getSystemService(POWER_SERVICE);if(pm!=null)extra+=" • thermal "+pm.getCurrentThermalStatus();}final String report=extra;if(!displayPending.compareAndSet(false,true)){r.bitmap.recycle();return;}runOnUiThread(()->{try{if(token!=source||isDestroyed()){r.bitmap.recycle();return;}lastImage=r.bitmap;image.setImageBitmap(r.bitmap);setDiagnostics(r.diagnostic+report+" • "+(cfg.cameraBackend==1&&directCamera!=null?
+    void show(Engine.Result r,int token,long ns){VideoExport x=recording;if(x!=null&&token==source)x.offer(r.bitmap,ns);long now=System.nanoTime();if(lastWall!=0){double f=1e9/(now-lastWall);renderFps=renderFps==0?f:renderFps*.9+f*.1;}lastWall=now;String extra=String.format(Locale.US," • %.1f processing fps",renderFps);if(android.os.Build.VERSION.SDK_INT>=29){android.os.PowerManager pm=(android.os.PowerManager)getSystemService(POWER_SERVICE);if(pm!=null)extra+=" • thermal "+pm.getCurrentThermalStatus();}final String report=extra;if(!displayPending.compareAndSet(false,true)){r.bitmap.recycle();return;}runOnUiThread(()->{try{if(token!=source||isDestroyed()){r.bitmap.recycle();return;}lastImage=r.bitmap;image.setImageBitmap(r.bitmap);syncProbeOverlay();
+                if(cfg.probeEnabled&&activeTab==2&&probeText!=null){
+                    long stamp=android.os.SystemClock.uptimeMillis();
+                    if(stamp-probeUiUpdateMs>500){
+                        probeUiUpdateMs=stamp;
+                        SignalProbe.Report sample=signalProbe.report();
+                        probeText.setText(sample.text());
+                        if(probePlot!=null)probePlot.setReport(sample);
+                    }
+                }
+                setDiagnostics(r.diagnostic+report+" • "+(cfg.cameraBackend==1&&directCamera!=null?
                 directCamera.status+" • ISO "+directCamera.sensorIso+
                     " • exposure "+String.format(Locale.US,"%.2f",directCamera.sensorExposureNs/1e6)+"ms":
                 cameraLockStatus)+exportStatus);}finally{displayPending.set(false);}});}

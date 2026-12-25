@@ -106,10 +106,13 @@ final class Profiles {
     static int apply(JSONObject j,Engine.Config dest)throws Exception{
         if(j.getInt("schema")!=1)throw new IllegalArgumentException("Unknown profile schema");
         Engine.Config c=new Engine.Config();
-        for(String k:new String[]{"stab","denoise","phase","reliability","smooth","mono","eulerSpatialSmooth","sceneStyle","cameraAeLock","cameraAwbLock","cameraTorch","cameraManual","cameraReduceIsp"}){Field f=Engine.Config.class.getDeclaredField(k);if(j.has(k))f.setBoolean(c,j.getBoolean(k));}
+        for(String k:new String[]{"stab","denoise","phase","reliability","smooth","mono","eulerSpatialSmooth","sceneStyle","cameraAeLock","cameraAwbLock","cameraTorch","cameraManual","cameraReduceIsp","probeEnabled"}){Field f=Engine.Config.class.getDeclaredField(k);if(j.has(k))f.setBoolean(c,j.getBoolean(k));}
         c.gain=(float)number(j,"gain",c.gain,0,100);c.low=(float)number(j,"low",c.low,.05,5);c.high=(float)number(j,"high",c.high,.1,25);
         c.noise=(float)number(j,"noise",c.noise,.5,20);c.dn=(float)number(j,"dn",c.dn,0,1);c.block=(float)number(j,"block",c.block,0,1);c.blockThreshold=(float)number(j,"blockThreshold",c.blockThreshold,2,40);c.phaseLimit=(float)number(j,"phaseLimit",c.phaseLimit,.1,3);c.crop=(float)number(j,"crop",c.crop,0,.25);
         c.grid=integer(j,"grid",c.grid,4,32);c.levels=integer(j,"levels",c.levels,1,6);c.view=integer(j,"view",c.view,0,17);
+        c.probeX=(float)number(j,"probeX",c.probeX,.02,.98);
+        c.probeY=(float)number(j,"probeY",c.probeY,.02,.98);
+        c.probeSize=(float)number(j,"probeSize",c.probeSize,.04,.50);
         c.cameraBackend=integer(j,"cameraBackend",c.cameraBackend,0,1);
         c.cameraIso=integer(j,"cameraIso",c.cameraIso,25,12800);
         c.cameraExposureMs=(float)number(j,"cameraExposureMs",c.cameraExposureMs,.1,1000);

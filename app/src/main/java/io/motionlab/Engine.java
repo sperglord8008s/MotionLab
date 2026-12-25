@@ -17,6 +17,9 @@ final class Engine {
         volatile float cameraExposureMs=10;
         volatile boolean cameraTorch=false,cameraManual=false,cameraReduceIsp=false;
         volatile String cameraId=""; // Device-provided opaque ID; never assume fixed numbering.
+        // Independent capture-input signal inspector; never changes the chosen Scene.
+        volatile boolean probeEnabled=false;
+        volatile float probeX=.5f,probeY=.5f,probeSize=.20f;
         // Separate axes: Scene chooses signal engine, Style chooses output rendering.
         // Legacy technical profiles are unchanged while sceneStyle=false.
         volatile boolean sceneStyle=false;
