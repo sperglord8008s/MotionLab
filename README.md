@@ -43,3 +43,19 @@ Added four display modes, used identically for camera preview, imported clips, P
 - **Edge Vision**: **ILLUSTRATIVE ONLY**, a stylised static gradient/edge enhancement intended to resemble contour/fringing effects. It highlights stationary edges and is not evidence of motion.
 
 Controls: residual threshold, colour visibility gain, temporal peak-hold decay, edge-selectivity, overlay opacity and background darkening. These values save/load with named JSON profiles; two built-in presets demonstrate both detection and illustrative styles. Existing original/amplified/residual modes remain. The detector uses motion-amplification residual and a local luminance-gradient gate; thresholding and pseudo-colour are interpretive and need validation against noise, exposure changes, compression artefacts and rolling shutter. The effective camera sampling rate still limits the temporal band. For rigorous measurements, use the aligned-original and residual views to cross-check. Tests include zero-motion high-contrast scenes, red/cyan signed fringes, thresholding, persistence, black-background glow, and static edge-style separation. No proprietary code/assets were copied.
+
+## v0.2.3 — independent MEMAD RGB temporal amplification
+
+A 48-second reference capture and the two controls `Background attenuation` and `Motion amplification` suggest the example application is [Motion Camera by Tap Zap App](https://play.google.com/store/apps/details?id=com.anonymous.motioncamera). Its public listing explicitly describes the motion-enhancement by moving-average differencing (MEMAD) model. The underlying open published algorithm is [Henning U. Voss, *Real-time motion amplification on mobile devices*](https://arxiv.org/abs/2206.08422). This is an original clean implementation of the formula, not copied proprietary code, and it remains AGPL-3.0-only.
+
+MEMAD is a separate engine from MotionLab's phase magnification. For each colour channel `k` in gamma-encoded RGB:
+
+`output_k(t) = clamp(beta * input_k(t) + alpha * (input_k(t) - mean(previous_m_frames[k])))`
+
+Default `alpha = 4.27`, `beta = 0.54`, `m = 5` match controls visible in the reference capture. This is a high-pass temporal colour/intensity differencer. It produces edge-colour fringes when objects move because adjacent pixels acquire different temporal histories. Those fringes do not prove a separate Eulerian chrominance algorithm.
+
+Display modes: (9) **MEMAD RGB** as in the reference paper and (10) **MEMAD signed difference** centred on neutral grey (ignores beta). Processing channels: RGB (published reference), luminance-only and chrominance-only (original diagnostic extensions). The latter removes the difference in weighted RGB luma from each per-channel difference but does not compensate camera white-balance drift. Importantly, MEMAD has **no fixed frequency-band cutoff controls**: its window and the effective accepted camera frame rate set a broad temporal high-pass response. In those modes the separate phase magnifier is bypassed.
+
+Order: optional original-grid deblock -> whole-frame rigid registration -> motion-gated RGB temporal denoise (if enabled) -> MEMAD RGB differencing -> preview/PNG/MP4 export. Denoising can suppress true weak motion and is **off** in the two added MEMAD presets. Stabilization is also independent and may suppress global subject movement.
+
+A fixed-size ring of previous frames is maintained; the original diagnostic multiframe reference is not copied. Window sizes 1..12. The source is offline, no telemetry. Tests cover published RGB formula, independent channels, stationary input, chroma-only, signed difference, history-reset and ring bounds. No device performance benchmark yet.
