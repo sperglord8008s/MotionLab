@@ -7,6 +7,9 @@ import android.graphics.Bitmap;
 import android.media.MediaMetadataRetriever;
 import android.net.Uri;
 import android.os.Bundle;
+import android.text.Editable;
+import android.text.TextWatcher;
+import android.graphics.Typeface;
 import android.util.Size;
 import android.view.View;
 import android.view.WindowManager;
@@ -43,7 +46,7 @@ public class MainActivity extends ComponentActivity {
     final ArrayList<LinearLayout> expertSections=new ArrayList<>();
     final ArrayList<TextView> expertHeaders=new ArrayList<>();
     final ArrayList<String> expertSectionNames=new ArrayList<>();
-    int activeTab=0, selectedShowcase=-1;
+    int activeTab=0, selectedShowcase=-1, lastShowcase=-1;
     String activeProfileTitle="Custom settings";
     volatile int source=0; volatile boolean paused=false; boolean initialized=false, front=false; int resolution=640; volatile int liveSize=360;
     long lastWall=0; double renderFps=0;
@@ -55,12 +58,27 @@ public class MainActivity extends ComponentActivity {
         initialized=OpenCVLoader.initLocal();
         LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(0xff101318);root.setPadding(dp(10),dp(8),dp(10),dp(8));
         root.setOnApplyWindowInsetsListener((v,in)->{v.setPadding(dp(10)+in.getSystemWindowInsetLeft(),dp(8)+in.getSystemWindowInsetTop(),dp(10)+in.getSystemWindowInsetRight(),dp(8)+in.getSystemWindowInsetBottom());return in;});
-        TextView title=label("MOTIONLAB / 0.2.5  •  WORKSPACE",18);root.addView(title);
+        LinearLayout masthead=new LinearLayout(this);masthead.setGravity(android.view.Gravity.CENTER_VERTICAL);root.addView(masthead);
+        ImageView brandIcon=new ImageView(this);brandIcon.setImageResource(R.drawable.ic_motionlab_foreground);
+        brandIcon.setContentDescription("MotionLab spectral hummingbird mark");
+        masthead.addView(brandIcon,new LinearLayout.LayoutParams(dp(42),dp(42)));
+        LinearLayout brandCopy=new LinearLayout(this);brandCopy.setPadding(dp(8),0,0,0);
+        brandCopy.setOrientation(LinearLayout.VERTICAL);masthead.addView(brandCopy,new LinearLayout.LayoutParams(0,-2,1));
+        TextView title=label("MotionLab  ·  v0.2.6",19);title.setTypeface(null,Typeface.BOLD);
+        title.setTextColor(0xfff3f9fc);brandCopy.addView(title);
+        TextView strap=label("Motion  /  Colour  /  Isolation",11);strap.setTextColor(0xff8fe4dc);brandCopy.addView(strap);
+        TextView about=label("ⓘ",25);about.setContentDescription("About and licenses");
+        about.setPadding(dp(12),0,dp(8),0);masthead.addView(about);about.setOnClickListener(v->showLicense());
         LinearLayout bar=new LinearLayout(this);root.addView(bar);
         button(bar,"Camera",()->{paused=false;startCamera();});button(bar,"Open video",()->pickVideo(false));
         button(bar,"Pause",()->{paused=!paused;if(!paused)cfg.generation++;diagnostics.setText(paused?"Paused":"Resuming…");});button(bar,"Reset",()->{cfg.generation++;});
         image=new ImageView(this);image.setScaleType(ImageView.ScaleType.FIT_CENTER);image.setBackgroundColor(0xff000000);root.addView(image,new LinearLayout.LayoutParams(-1,0,1));
-        image.setOnClickListener(v->{scroll.setVisibility(scroll.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE);});
+        image.setOnClickListener(v->{
+            boolean show=scroll.getVisibility()!=View.VISIBLE;
+            scroll.setVisibility(show?View.VISIBLE:View.GONE);
+            tabBar.setVisibility(show?View.VISIBLE:View.GONE);
+            selectionLabel.setVisibility(show?View.VISIBLE:View.GONE);
+        });
         diagnostics=label("Camera or local video • tap image to hide settings",12);root.addView(diagnostics);
         selectionLabel=label("Custom settings • phase magnified",12);
         selectionLabel.setTextColor(0xff7fe2da);root.addView(selectionLabel);
@@ -140,6 +158,70 @@ public class MainActivity extends ComponentActivity {
         View block=(View)expertSections.get(index).getParent();
         scroll.post(()->scroll.smoothScrollTo(0,block.getTop()));
     }
+    void buildQuickTune(){
+        LinearLayout group=new LinearLayout(this);group.setOrientation(LinearLayout.VERTICAL);
+        group.setPadding(dp(12),dp(8),dp(12),dp(12));
+        group.setBackground(panelDrawable(0xff102b33,0xff315d65,12));
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
+        lp.setMargins(dp(2),dp(8),dp(2),dp(8));controls.addView(group,lp);
+        TextView heading=label("QUICK TUNE  ·  current output",16);
+        heading.setTypeface(null,Typeface.BOLD);heading.setTextColor(0xff9cece1);group.addView(heading);
+        group.addView(label("These are shortcuts to the same engine values in All Controls. Every other parameter stays available.",12));
+        LinearLayout saved=activeGroup;activeGroup=group;
+        if(cfg.view==11||cfg.view==12||cfg.view==13||cfg.view==14){
+            slider("Isolation threshold",1,35,cfg.isolationThreshold,.5f,v->cfg.isolationThreshold=v,"Controls sensitivity of the motion mask; smaller values detect more noise as well as more subtle movement.");
+            slider("Motion persistence (seconds)",0,2,cfg.isolationHold,.05f,v->cfg.isolationHold=v,"Peak hold decays over time. Zero shows only current activity.");
+            if(cfg.view==12)slider("MEMAD motion amplification",0,32,cfg.memadGain,.25f,v->cfg.memadGain=v,"Boost RGB temporal differences inside the motion mask.");
+            if(cfg.view==14)slider("Phase motion gain",0,100,cfg.gain,1,v->cfg.gain=v,"Phase-domain movement amplification, subject to frequency band and aliasing.");
+        }else if(cfg.view==9||cfg.view==10){
+            slider("RGB / colour amplification",0,32,cfg.memadGain,.25f,v->cfg.memadGain=v,"Independent moving-average RGB differencing gain.");
+            slider("Background visibility",0,1,cfg.memadBackground,.01f,v->cfg.memadBackground=v,"Darker background reveals differences; zero uses just amplified differences.");
+            slider("Temporal reference frames",1,12,cfg.memadWindow,1,v->cfg.memadWindow=(int)v,"Number of past frames for the reference moving average.");
+        }else if(cfg.view==5||cfg.view==6||cfg.view==7||cfg.view==8){
+            slider("Contour visibility gain",.5f,20,cfg.detectGain,.5f,v->cfg.detectGain=v,"Controls visualisation contrast, not the actual displacement or velocity.");
+            slider("Detection threshold",0,25,cfg.detectThreshold,.5f,v->cfg.detectThreshold=v,"Reject low-level residual and static false highlights.");
+            slider("Contour persistence",0,1.5f,cfg.detectHold,.05f,v->cfg.detectHold=v,"Half-life of detected motion glow.");
+        }else{
+            slider("Phase amplification gain",0,100,cfg.gain,1,v->cfg.gain=v,"Phase magnification factor. Not calibrated displacement.");
+            slider("Lower cutoff (Hz)",.05f,5,cfg.low,.05f,v->cfg.low=v,"Frequency lower boundary.");
+            slider("Upper cutoff (Hz)",.1f,25,cfg.high,.1f,v->cfg.high=v,"Upper boundary is constrained by the effective frame rate.");
+        }
+        activeGroup=saved;
+        LinearLayout actions=new LinearLayout(this);group.addView(actions);
+        button(actions,"All expert settings",()->{
+            showTab(1);int focus=cfg.view>=11?5:cfg.view==9||cfg.view==10?4:cfg.view>=5?3:7;
+            focusExpertSection(focus);
+        });
+        button(actions,"Save these settings",this::profileMenu);
+        if(lastShowcase>=0)button(actions,"Reapply look",()->applyShowcase(lastShowcase,false));
+    }
+    String searchableText(View v){
+        if(v instanceof TextView)return ((TextView)v).getText().toString().toLowerCase(Locale.ROOT);
+        StringBuilder text=new StringBuilder();
+        if(v instanceof android.view.ViewGroup){
+            android.view.ViewGroup group=(android.view.ViewGroup)v;
+            for(int i=0;i<group.getChildCount();i++){
+                String child=searchableText(group.getChildAt(i));
+                if(!child.isEmpty())text.append(' ').append(child);
+            }
+        }
+        return text.toString();
+    }
+    void filterExpertSections(String query){
+        if(activeTab!=1)return;
+        String needle=query.trim().toLowerCase(Locale.ROOT);
+        for(int i=0;i<expertSections.size();i++){
+            LinearLayout body=expertSections.get(i);
+            View sectionBlock=(View)body.getParent();
+            boolean match=needle.isEmpty()||
+                    (expertSectionNames.get(i)+" "+searchableText(body)).toLowerCase(Locale.ROOT).contains(needle);
+            sectionBlock.setVisibility(match?View.VISIBLE:View.GONE);
+            if(!needle.isEmpty()&&match){
+                body.setVisibility(View.VISIBLE);
+                expertHeaders.get(i).setText("▾  "+expertSectionNames.get(i));
+            }
+        }
+    }
     void buildShowcase(){
         activeGroup=controls;
         TextView heading=label("Choose a look",21);heading.setTextColor(0xfff5f8ff);controls.addView(heading);
@@ -147,6 +229,7 @@ public class MainActivity extends ComponentActivity {
         LinearLayout row=new LinearLayout(this);controls.addView(row);
         button(row,"All 19 original presets",this::choosePreset);
         button(row,"Saved profiles",this::profileMenu);
+        buildQuickTune();
         final int[] hues={0xff79e5ce,0xffe992c4,0xfff8bc73,0xff7faafa,0xffb9a6ed,0xffcce37b,0xffe6a680};
         for(int i=0;i<ShowcaseCatalog.ITEMS.length;i++){
             final int chosen=i;ShowcaseCatalog.Item item=ShowcaseCatalog.get(i);
@@ -183,7 +266,7 @@ public class MainActivity extends ComponentActivity {
             if(item.backgroundDim>=0)p.put("detectBaseDim",item.backgroundDim);
             if(item.isolationThreshold>=0)p.put("isolationThreshold",item.isolationThreshold);
             liveSize=Profiles.apply(p,cfg);
-            selectedShowcase=index;activeProfileTitle=item.title;
+            selectedShowcase=index;lastShowcase=index;activeProfileTitle=item.title;
             showTab(fineTune?1:activeTab);
             if(fineTune){
                 int focus=item.view==5||item.view==7?3:
@@ -224,6 +307,17 @@ public class MainActivity extends ComponentActivity {
     }
     void buildExpertControls(){
         activeGroup=controls;
+        EditText search=new EditText(this);search.setSingleLine(true);
+        search.setTextColor(0xfff2f8fd);search.setHintTextColor(0xff8697a7);
+        search.setHint("Search all 41 settings (e.g. denoise, CPU, MEMAD...)");
+        search.setPadding(dp(12),dp(8),dp(12),dp(8));
+        search.setBackground(panelDrawable(0xff142330,0xff33505f,11));
+        controls.addView(search,new LinearLayout.LayoutParams(-1,dp(50)));
+        search.addTextChangedListener(new TextWatcher(){
+            public void beforeTextChanged(CharSequence s,int start,int count,int after){}
+            public void onTextChanged(CharSequence s,int start,int before,int count){filterExpertSections(s.toString());}
+            public void afterTextChanged(Editable s){}
+        });
         LinearLayout shortcuts=new LinearLayout(this);target().addView(shortcuts);
         button(shortcuts,"Expand all",()->expandAll(true));button(shortcuts,"Collapse all",()->expandAll(false));
         target().addView(label("Every original adjustment remains here. Open any section; preset selection only changes values, never hides controls.",12));

@@ -46,8 +46,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view v0.2.5 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+          if gh release view v0.2.6 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Version release already exists; new APK available in run artifacts."
           else
-            gh release create v0.2.5 MotionLab-debug.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "MotionLab v0.2.5" --notes 'Free and open-source (AGPL-3.0-only). Corresponding source is the tagged GitHub source archive. Experimental debug build; not device-verified.' --prerelease
+            gh release create v0.2.6 MotionLab-debug.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "MotionLab v0.2.6" --notes 'Free and open-source (AGPL-3.0-only). Corresponding source is the tagged GitHub source archive. Experimental debug build; not device-verified.' --prerelease
           fi

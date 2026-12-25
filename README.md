@@ -1,5 +1,7 @@
 # MotionLab — free and open-source Android motion inspection
 
+![MotionLab hummingbird icon](branding/motionlab-hummingbird.svg)
+
 **License:** [AGPL-3.0-only](LICENSE). Official releases are intended to remain free of charge, offline and without ads, tracking, subscriptions or paid tiers. See [project principles](PROJECT_PRINCIPLES.md) and [third-party notices](THIRD_PARTY_NOTICES.md).
 
 Offline local camera and video analysis. No Internet permission, telemetry, account, or Google Play Services integration. Java 17, CameraX 1.4.2, OpenCV Android 4.12.0. Android 9+; compile/target API 35. Android 16 device execution not yet verified.
@@ -93,3 +95,17 @@ Profiles apply complete parameter sets through the existing `Profiles.preset` / 
 **Branding:** a textless temporal light-bulb mark with cyan/magenta phase echoes, a warm-white intensity core and an RGB-spectrum oscillation. See [branding artwork](branding/motionlab-mark.svg), [usage notes](branding/README.md) and Android native vector adaptive launcher icon. A monochrome vector also supplies themed-icon/badge treatment. The art is designed for recognition at small sizes; the complex SVG is for branding, not the mobile drawable. All original project assets are AGPL-3.0-only.
 
 This release changes app organisation, branding and preset selection; the underlying motion-processing algorithms remain unchanged. Actual device layout and icon legibility still require testing.
+
+## v0.2.6 — usable workspace and spectral hummingbird identity
+
+**Workflow:** The persistent preview now sits above three tabs. **Showcase** opens by default with seven distinct visual modes; **All Controls** retains every one of the prior 41 setting labels; **Capture** contains live capture, local input, PNG, processed video, and profile management. Tapping the preview expands it; tap again to restore tabs.
+
+**Quick Tune:** At the top of Showcase, relevant controls are selected according to the active output engine (MEMAD, phase, contour, or motion isolation). These are shortcuts to the existing engine variables, not simplified replacements: changes are synchronized with the complete controls and the saved JSON profile. **Reapply look** restores the last selected showcase preset; **All expert settings** opens its matching group. No setting becomes read-only or hidden from manual editing.
+
+**Expert search:** Type in the new search bar to locate a control or section by its name. Matched groups expand; clearing the search shows all groups. The previous eight groups, full parameter ranges, help buttons, batch/export actions and raw/processed display modes are unchanged.
+
+**Branding:** The launcher, Android 12+ splash, in-app header and themed monochrome badge use a new **spectral hummingbird** motif, reflecting the user-selected neon hummingbird direction. The earlier lightbulb SVG remains in `branding/` as alternative artwork; the new [SVG master](branding/motionlab-hummingbird.svg) is original AGPL-3.0-only art and a simplified safe-area Android vector is included. The launcher mark is symbolic, not a scientific measurement.
+
+**Verification:** The CI pipeline runs JVM signal-processing tests, showcase index tests, a regression guard for 41 original controls, and XML/resource integrity checks prior to building a debug APK. Android emulator and actual Ulefone interactive testing are still pending.
+
+The v0.2.6 release is a UX/identity update, not an announcement of neural or frequency-selective chrominance engines. Those remain subsequent development.

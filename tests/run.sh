@@ -9,3 +9,4 @@ java -cp "$d" io.motionlab.MemadTest
 java -cp "$d" io.motionlab.MotionIsolationTest
 java -cp "$d" io.motionlab.ShowcaseCatalogTest
 bash tests/check_ui.sh
+python3 tests/check_assets.py

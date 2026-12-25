@@ -1,15 +1,10 @@
-# MotionLab identity (v0.2.5)
+# MotionLab visual identity
+The primary mark is now a **spectral hummingbird**, chosen to combine observable motion, colour changes and temporal afterimages while remaining legible on an Android launcher. Cyan and magenta offsets are intentionally separate outlines of the same body. Wings and tail supply an immediately identifiable moving subject; the low-frequency wave is an abstract motion trace.
 
-**Mark:** a stationary white/amber incandescent filament surrounded by displaced cyan, pink and warm-red temporal echoes; a spectral oscillation trace runs below. This combines Eulerian temporal differencing (spatially fixed measurements over time), visible displacement, and chrominance amplification in one recognizable object.
+Assets:
+- `motionlab-hummingbird.svg`: full-colour, textless, scalable master (original AGPL-3.0-only artwork).
+- `ic_motionlab_foreground.xml`: simplified Android vector for the launcher and in-app header. Kept within the adaptive icon's central safe region.
+- `ic_motionlab_badge.xml`: monochrome adaptive icon/badge.
+- `motionlab-mark.svg`: the previous lightbulb concept, retained as an alternative design, not deleted.
 
-**Palette:** dark navy `#071422`, cyan `#20E9FC`, magenta `#F352D7`, amber `#FFCA73` and off-white `#FFF7B7`.
-
-**Assets:**
-- `motionlab-mark.svg` — scalable original concept; square, textless, may be exported as PNG for a badge or README. Uses a complex SVG glow and gradients, not used as the launcher drawable.
-- `ic_motionlab_foreground.xml` — simplified small-screen native Android vector launcher foreground.
-- `ic_motionlab_badge.xml` — monochrome mark for adaptive icon treatment and status badge.
-- `ic_launcher.xml` — Android adaptive icon including themed monochrome treatment.
-
-The source assets are original and included under the project AGPL-3.0-only licence. No reference brand's trademarks, code or original artwork are copied. Images and interface mockups created during ideation do not imply that every shown design feature has been implemented.
-
-Launcher adaptive icon assets stay textless so the graphic remains readable at small sizes. Android may crop differently for circle, square and squircle masks; the useful content stays within the central safe area.
+The icon is artistic branding, not a visualization of calibrated displacement. The promotional mockups are concept references, not screenshots of tested on-device behavior.

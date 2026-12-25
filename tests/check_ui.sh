@@ -60,7 +60,9 @@ for text in 'SHOWCASE' 'ALL CONTROLS' 'CAPTURE' 'buildExpertControls' \
   'buildShowcase' 'buildCapture' 'applyShowcase' 'section(' 'showTab(' \
   'Saved profiles' 'Process & export video' 'Save last MP4' 'Save PNG' \
   'Record / Stop' 'Flip camera' '480p / 720p' \
-  'Whole-frame rigid stabilization' 'Temporal luma denoise'; do
+  'Whole-frame rigid stabilization' 'Temporal luma denoise' \
+  'QUICK TUNE' 'Search all 41 settings' 'buildQuickTune' 'filterExpertSections' \
+  'lastShowcase' 'brandIcon' 'Reapply look'; do
   grep -Fq "$text" "$main" || { echo "Missing UI feature $text" >&2; exit 1; }
 done
 grep -Fq 'static final String[] NAMES' "$profiles"
