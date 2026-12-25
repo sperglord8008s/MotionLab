@@ -80,3 +80,16 @@ The process runs after existing rigid global registration and optional temporal 
 **Limitations:** segmentation is not a calibrated displacement measurement. Rolling shutter, parallax, inaccurate registration, auto-exposure/white-balance shifts, reflections, shadows and low-light sensor noise can create apparent movement. The median brightness correction only compensates near-uniform global intensity change. Very slow motion may be missed by temporal detection; use the background method when relevant. All detection is at the actual processing resolution. The first frame establishes the reference and is normally black. The foreground mask is computed on the CPU, even with the GPU phase backend enabled.
 
 The implementation is original project code under AGPL-3.0-only, with no proprietary code or assets.
+
+## v0.2.5 — workspace redesign and MotionLab spectral identity
+
+Three always-accessible tabs are now placed immediately beneath the persistent preview:
+1. **Showcase** (initial tab): seven curated high-impact looks—Motion Spotlight, Electric Contours, Heat Trails, Invisible Vibration, Colour Pulse, MEMAD Classic, Structural Scan. Each card offers Apply look and Apply & fine tune, which opens the relevant expert section.
+2. **All Controls:** every previous setting (41 original labelled controls) retained with its full range and explanatory (?) text. Eight expandable groups cover camera/file actions, compute, display, visualisation, MEMAD, motion isolation, stabilisation/denoise/deblock and phase amplification. Expand/Collapse All controls are provided.
+3. **Capture:** camera/file source, record/stop, PNG export, file-to-MP4 processing, saving last MP4 and saved JSON profiles, with direct access to the existing preset catalog.
+
+Profiles apply complete parameter sets through the existing `Profiles.preset` / `Profiles.apply` pipeline and retain the ability to modify every parameter. Switching tabs does not reset temporal history or processing parameters. Changes made through a manual control mark the setup "Custom settings"; source frames and exports remain available on every page. We verified labels against the pre-redesign source: **41/41 labels retained**.
+
+**Branding:** a textless temporal light-bulb mark with cyan/magenta phase echoes, a warm-white intensity core and an RGB-spectrum oscillation. See [branding artwork](branding/motionlab-mark.svg), [usage notes](branding/README.md) and Android native vector adaptive launcher icon. A monochrome vector also supplies themed-icon/badge treatment. The art is designed for recognition at small sizes; the complex SVG is for branding, not the mobile drawable. All original project assets are AGPL-3.0-only.
+
+This release changes app organisation, branding and preset selection; the underlying motion-processing algorithms remain unchanged. Actual device layout and icon legibility still require testing.

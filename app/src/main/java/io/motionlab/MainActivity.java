@@ -37,7 +37,14 @@ public class MainActivity extends ComponentActivity {
         final byte[] pixels; final int w,h,rotation,token; final long ns;
         Packet(byte[] p,int w,int h,int r,int token,long ns){pixels=p;this.w=w;this.h=h;rotation=r;this.token=token;this.ns=ns;}
     }
-    ProcessCameraProvider provider; ImageView image; TextView diagnostics; LinearLayout controls; ScrollView scroll; Bitmap lastImage;
+    ProcessCameraProvider provider; ImageView image; TextView diagnostics, selectionLabel;
+    LinearLayout controls, tabBar, activeGroup; ScrollView scroll; Bitmap lastImage;
+    final Button[] tabButtons=new Button[3];
+    final ArrayList<LinearLayout> expertSections=new ArrayList<>();
+    final ArrayList<TextView> expertHeaders=new ArrayList<>();
+    final ArrayList<String> expertSectionNames=new ArrayList<>();
+    int activeTab=0, selectedShowcase=-1;
+    String activeProfileTitle="Custom settings";
     volatile int source=0; volatile boolean paused=false; boolean initialized=false, front=false; int resolution=640; volatile int liveSize=360;
     long lastWall=0; double renderFps=0;
     volatile VideoExport recording; volatile boolean fileMode=false; File pendingVideo; volatile String exportStatus=""; boolean buildingControls=false;
@@ -48,50 +55,214 @@ public class MainActivity extends ComponentActivity {
         initialized=OpenCVLoader.initLocal();
         LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(0xff101318);root.setPadding(dp(10),dp(8),dp(10),dp(8));
         root.setOnApplyWindowInsetsListener((v,in)->{v.setPadding(dp(10)+in.getSystemWindowInsetLeft(),dp(8)+in.getSystemWindowInsetTop(),dp(10)+in.getSystemWindowInsetRight(),dp(8)+in.getSystemWindowInsetBottom());return in;});
-        TextView title=label("MOTIONLAB / 0.2.4  •  COMPUTE",18);root.addView(title);
+        TextView title=label("MOTIONLAB / 0.2.5  •  WORKSPACE",18);root.addView(title);
         LinearLayout bar=new LinearLayout(this);root.addView(bar);
         button(bar,"Camera",()->{paused=false;startCamera();});button(bar,"Open video",()->pickVideo(false));
         button(bar,"Pause",()->{paused=!paused;if(!paused)cfg.generation++;diagnostics.setText(paused?"Paused":"Resuming…");});button(bar,"Reset",()->{cfg.generation++;});
         image=new ImageView(this);image.setScaleType(ImageView.ScaleType.FIT_CENTER);image.setBackgroundColor(0xff000000);root.addView(image,new LinearLayout.LayoutParams(-1,0,1));
         image.setOnClickListener(v->{scroll.setVisibility(scroll.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE);});
         diagnostics=label("Camera or local video • tap image to hide settings",12);root.addView(diagnostics);
-        scroll=new ScrollView(this);controls=new LinearLayout(this);controls.setOrientation(LinearLayout.VERTICAL);scroll.addView(controls);root.addView(scroll,new LinearLayout.LayoutParams(-1,dp(290)));
-        buildControls();
+        selectionLabel=label("Custom settings • phase magnified",12);
+        selectionLabel.setTextColor(0xff7fe2da);root.addView(selectionLabel);
+        tabBar=new LinearLayout(this);tabBar.setOrientation(LinearLayout.HORIZONTAL);root.addView(tabBar);
+        String[] pages={"SHOWCASE","ALL CONTROLS","CAPTURE"};
+        for(int i=0;i<pages.length;i++){
+            final int page=i;
+            Button tab=new Button(this);tab.setText(pages[i]);tab.setAllCaps(false);tab.setTextSize(12);
+            tab.setOnClickListener(v->showTab(page));
+            tabBar.addView(tab,new LinearLayout.LayoutParams(0,dp(50),1));tabButtons[i]=tab;
+        }
+        scroll=new ScrollView(this);scroll.setFillViewport(false);scroll.setVerticalScrollBarEnabled(true);
+        controls=new LinearLayout(this);controls.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(controls);
+        int panelHeight=Math.min(dp(360),Math.round(getResources().getDisplayMetrics().heightPixels*.43f));
+        root.addView(scroll,new LinearLayout.LayoutParams(-1,panelHeight));
+        showTab(0);
         setContentView(root);root.requestApplyInsets();if(!initialized){diagnostics.setText("OpenCV initialization failed");return;}
     }
     int sizeIndex(int n){return n==240?0:n==360?1:n==480?2:n==720?3:4;}
-    void buildControls(){
-        controls.removeAllViews();
-        TextView legal=label("Free & open source • AGPL-3.0-only • About / license",12);legal.setOnClickListener(v->showLicense());controls.addView(legal);
+
+    LinearLayout target(){return activeGroup!=null?activeGroup:controls;}
+    android.graphics.drawable.GradientDrawable panelDrawable(int fill,int border,int radius){
+        android.graphics.drawable.GradientDrawable b=new android.graphics.drawable.GradientDrawable();
+        b.setColor(fill);b.setCornerRadius(dp(radius));b.setStroke(dp(1),border);return b;
+    }
+    void updateSelectionLabel(){
+        if(selectionLabel!=null)selectionLabel.setText(activeProfileTitle+"  •  "+ShowcaseCatalog.outputName(cfg.view));
+    }
+    void markModified(){
+        selectedShowcase=-1;activeProfileTitle="Custom settings";updateSelectionLabel();
+    }
+    void showTab(int page){
+        activeTab=Math.max(0,Math.min(2,page));
+        controls.removeAllViews();activeGroup=controls;expertSections.clear();expertHeaders.clear();expertSectionNames.clear();
+        for(int i=0;i<tabButtons.length;i++){
+            Button button=tabButtons[i];if(button==null)continue;
+            boolean selected=i==activeTab;
+            button.setTextColor(selected?0xff111820:0xffd3dfeb);
+            button.setBackground(panelDrawable(selected?0xff8fe4dc:0xff202934,selected?0xff8fe4dc:0xff3b4a5a,10));
+        }
+        if(activeTab==0)buildShowcase();
+        else if(activeTab==1)buildExpertControls();
+        else buildCapture();
+        updateSelectionLabel();scroll.setVisibility(View.VISIBLE);scroll.scrollTo(0,0);
+    }
+    void section(String title,String description,boolean expanded){
+        LinearLayout block=new LinearLayout(this);block.setOrientation(LinearLayout.VERTICAL);
+        block.setBackground(panelDrawable(0xff161e28,0xff2a3b49,13));
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.setMargins(dp(2),dp(6),dp(2),dp(6));
+        controls.addView(block,lp);
+        TextView heading=label((expanded?"▾  ":"▸  ")+title,16);
+        heading.setTextColor(0xffe1eff7);heading.setPadding(dp(12),dp(10),dp(10),0);
+        block.addView(heading);
+        TextView subtitle=label(description,12);subtitle.setTextColor(0xff91a6b7);
+        subtitle.setPadding(dp(12),0,dp(12),dp(6));block.addView(subtitle);
+        LinearLayout body=new LinearLayout(this);body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(10),dp(3),dp(10),dp(10));
+        body.setVisibility(expanded?View.VISIBLE:View.GONE);block.addView(body);
+        heading.setOnClickListener(v->{boolean opened=body.getVisibility()!=View.VISIBLE;
+            body.setVisibility(opened?View.VISIBLE:View.GONE);
+            heading.setText((opened?"▾  ":"▸  ")+title);
+        });
+        subtitle.setOnClickListener(v->heading.performClick());
+        expertSections.add(body);expertHeaders.add(heading);expertSectionNames.add(title);activeGroup=body;
+    }
+    void expandAll(boolean visible){
+        for(int i=0;i<expertSections.size();i++){
+            expertSections.get(i).setVisibility(visible?View.VISIBLE:View.GONE);
+            expertHeaders.get(i).setText((visible?"▾  ":"▸  ")+expertSectionNames.get(i));
+        }
+    }
+    void focusExpertSection(int index){
+        if(index<0||index>=expertSections.size())return;
+        expertSections.get(index).setVisibility(View.VISIBLE);
+        expertHeaders.get(index).setText("▾  "+expertSectionNames.get(index));
+        View block=(View)expertSections.get(index).getParent();
+        scroll.post(()->scroll.smoothScrollTo(0,block.getTop()));
+    }
+    void buildShowcase(){
+        activeGroup=controls;
+        TextView heading=label("Choose a look",21);heading.setTextColor(0xfff5f8ff);controls.addView(heading);
+        controls.addView(label("Apply a complete processing profile in one tap. Preview remains live. No expert settings are locked or hidden.",13));
         LinearLayout row=new LinearLayout(this);controls.addView(row);
+        button(row,"All 19 original presets",this::choosePreset);
+        button(row,"Saved profiles",this::profileMenu);
+        final int[] hues={0xff79e5ce,0xffe992c4,0xfff8bc73,0xff7faafa,0xffb9a6ed,0xffcce37b,0xffe6a680};
+        for(int i=0;i<ShowcaseCatalog.ITEMS.length;i++){
+            final int chosen=i;ShowcaseCatalog.Item item=ShowcaseCatalog.get(i);
+            LinearLayout card=new LinearLayout(this);card.setOrientation(LinearLayout.VERTICAL);
+            card.setPadding(dp(14),dp(10),dp(14),dp(10));
+            boolean current=selectedShowcase==i;
+            card.setBackground(panelDrawable(0xff16222c,current?0xff8fe4dc:0xff314453,14));
+            LinearLayout.LayoutParams margin=new LinearLayout.LayoutParams(-1,-2);
+            margin.setMargins(dp(2),dp(7),dp(2),dp(7));controls.addView(card,margin);
+            LinearLayout top=new LinearLayout(this);top.setGravity(android.view.Gravity.CENTER_VERTICAL);card.addView(top);
+            TextView dot=label("●",20);dot.setTextColor(hues[i]);top.addView(dot,new LinearLayout.LayoutParams(dp(28),-2));
+            TextView name=label(item.title+(current?"  ✓":""),17);
+            name.setTextColor(0xfff0f6fa);name.setTypeface(null,android.graphics.Typeface.BOLD);
+            top.addView(name,new LinearLayout.LayoutParams(0,-2,1));
+            TextView category=label(item.category,11);category.setTextColor(hues[i]);top.addView(category);
+            TextView tagline=label(item.tagline,12);tagline.setTextColor(0xff9be2db);card.addView(tagline);
+            TextView description=label(item.description,13);description.setTextColor(0xffd6e0e9);card.addView(description);
+            LinearLayout buttons=new LinearLayout(this);card.addView(buttons);
+            button(buttons,current?"Applied ✓":"Apply look",()->applyShowcase(chosen,false));
+            button(buttons,"Apply & fine tune",()->applyShowcase(chosen,true));
+            TextView caution=label(item.caution,11);caution.setTextColor(0xffa8bac8);card.addView(caution);
+            card.setOnClickListener(v->applyShowcase(chosen,false));
+        }
+        controls.addView(label("For exact reproducibility use Saved profiles → Export current profile (JSON). Changing a manual control marks the view as custom but never discards the selected values.",12));
+    }
+    void applyShowcase(int index,boolean fineTune){
+        try{
+            if(recording!=null){info("Finish the current recording/export before changing processing profiles.");return;}
+            ShowcaseCatalog.Item item=ShowcaseCatalog.get(index);
+            JSONObject p=Profiles.preset(item.basePreset);
+            p.put("name",item.title);p.put("view",item.view);
+            if(item.detectionHold>=0)p.put("detectHold",item.detectionHold);
+            if(item.detectionGain>=0)p.put("detectGain",item.detectionGain);
+            if(item.backgroundDim>=0)p.put("detectBaseDim",item.backgroundDim);
+            if(item.isolationThreshold>=0)p.put("isolationThreshold",item.isolationThreshold);
+            liveSize=Profiles.apply(p,cfg);
+            selectedShowcase=index;activeProfileTitle=item.title;
+            showTab(fineTune?1:activeTab);
+            if(fineTune){
+                int focus=item.view==5||item.view==7?3:
+                          item.view==9?4:
+                          item.view==12?5:7;
+                focusExpertSection(focus);
+            }
+            Toast.makeText(this,item.title+" applied",Toast.LENGTH_SHORT).show();
+        }catch(Exception e){failure(e,source);}
+    }
+    void buildCapture(){
+        activeGroup=controls;
+        TextView title=label("Capture & export",21);title.setTextColor(0xfff5f8ff);controls.addView(title);
+        controls.addView(label("All capture, file and profile actions remain available in the full controls tab too.",13));
+        section("Live camera","Choose the source and manage live capture",true);
+        LinearLayout source=new LinearLayout(this);target().addView(source);
+        button(source,"Camera",()->{paused=false;startCamera();});
+        button(source,"Open video",()->pickVideo(false));
+        LinearLayout camera=new LinearLayout(this);target().addView(camera);
+        button(camera,"Flip camera",()->{front=!front;paused=false;startCamera();});
+        button(camera,"480p / 720p",()->{resolution=resolution==640?1280:640;startCamera();});
+        LinearLayout recordingRow=new LinearLayout(this);target().addView(recordingRow);
+        button(recordingRow,"Record / Stop",this::toggleRecording);
+        button(recordingRow,"Reset processing",()->{cfg.generation++;});
+        section("Image & video output","Save the current processed view",true);
+        LinearLayout exports=new LinearLayout(this);target().addView(exports);
+        button(exports,"Save PNG",this::saveImage);
+        button(exports,"Process & export video",()->pickVideo(true));
+        LinearLayout saved=new LinearLayout(this);target().addView(saved);
+        button(saved,"Save last MP4",this::savePendingVideo);
+        target().addView(label("The selected visual mode is what is recorded or exported. Offline imported video is processed through the same engine.",12));
+        section("Profiles & project","Save, load and share exact parameters",true);
+        LinearLayout profileActions=new LinearLayout(this);target().addView(profileActions);
+        button(profileActions,"Saved profiles / JSON",this::profileMenu);
+        button(profileActions,"All original presets",this::choosePreset);
+        TextView legal=label("AGPL-3.0-only · About & licences",12);legal.setTextColor(0xff8fe4dc);target().addView(legal);
+        legal.setOnClickListener(v->showLicense());
+    }
+    void buildExpertControls(){
+        activeGroup=controls;
+        LinearLayout shortcuts=new LinearLayout(this);target().addView(shortcuts);
+        button(shortcuts,"Expand all",()->expandAll(true));button(shortcuts,"Collapse all",()->expandAll(false));
+        target().addView(label("Every original adjustment remains here. Open any section; preset selection only changes values, never hides controls.",12));
+        TextView legal=label("Free & open source • AGPL-3.0-only • About / license",12);legal.setOnClickListener(v->showLicense());target().addView(legal);
+        section("01  Camera, presets & files","All original capture and profile tools",true);
+        LinearLayout row=new LinearLayout(this);target().addView(row);
         button(row,"Flip camera",()->{front=!front;paused=false;startCamera();});button(row,"480p / 720p",()->{resolution=resolution==640?1280:640;startCamera();});button(row,"Save PNG",this::saveImage);
-        LinearLayout p=new LinearLayout(this);controls.addView(p);button(p,"Presets",this::choosePreset);button(p,"Profiles",this::profileMenu);button(p,"Record / Stop",this::toggleRecording);
-        LinearLayout ex=new LinearLayout(this);controls.addView(ex);button(ex,"Process & export video",()->pickVideo(true));button(ex,"Save last MP4",this::savePendingVideo);
+        LinearLayout p=new LinearLayout(this);target().addView(p);button(p,"Presets",this::choosePreset);button(p,"Profiles",this::profileMenu);button(p,"Record / Stop",this::toggleRecording);
+        LinearLayout ex=new LinearLayout(this);target().addView(ex);button(ex,"Process & export video",()->pickVideo(true));button(ex,"Save last MP4",this::savePendingVideo);
+        section("02  Performance","GPU, threading and rigid-fit iterations",false);
         spinner("Compute backend",new String[]{"Auto — GPU compute with CPU fallback","CPU only"},cfg.backend,i->cfg.backend=i);
         slider("CPU threads",1,16,cfg.threads,1,v->cfg.threads=(int)v,"OpenCV thread limit and parallel phase row workers. Use eight on an eight-core phone; more can reduce throughput.");
         slider("Registration long edge (px)",120,640,cfg.registrationSize,10,v->{cfg.registrationSize=(int)v;cfg.generation++;},"Whole-frame rigid fit resolution. Higher improves spatial precision, but costs more compute.");
         slider("ECC iteration limit",5,60,cfg.registrationIterations,1,v->cfg.registrationIterations=(int)v,"Maximum whole-frame fit iterations per frame.");
+        section("03  Display & resolution","Every existing visual mode remains selectable",true);
         spinner("Display",new String[]{"Amplified","Aligned original","Stabilized + clean","Split original / result","Amplification residual (grey = zero)","Motion Chroma — red/cyan detection","Motion Glow — dark background","Motion Heatmap — activity","Edge Vision — stylised, NOT motion detection","MEMAD RGB — background + amplified differences","MEMAD signed difference — neutral grey = zero",
 "Motion-only / original — black background",
 "Motion-only / MEMAD enhanced — black background",
 "Motion segmentation / white mask",
 "Motion-only / phase amplified — black background"},cfg.view,i->cfg.view=i);
         spinner("Live processing long edge (px)",new String[]{"240 — speed","360 — balanced","480 — detail","720 — high detail","Native — slow"},sizeIndex(liveSize),i->{liveSize=new int[]{240,360,480,720,0}[i];});
-        controls.addView(label("Motion Chroma uses the amplified-minus-stabilized luminance residual. Warm/cool colours mean brighter/darker fringe, NOT a physical motion direction. Edge Vision is a stylistic edge filter that also lights up static details.",12));
+        section("04  Motion visualisation","Chroma fringes, heatmaps, glow and edge detection",false);
+        target().addView(label("Motion Chroma uses the amplified-minus-stabilized luminance residual. Warm/cool colours mean brighter/darker fringe, NOT a physical motion direction. Edge Vision is a stylistic edge filter that also lights up static details.",12));
         slider("Detection threshold (luma)",0,25,cfg.detectThreshold,.5f,v->cfg.detectThreshold=v,"Minimum signed amplified luminance residual, after edge-strength gating. Higher rejects camera/codec noise at the expense of small movements.");
         slider("Detection visibility gain",.5f,20,cfg.detectGain,.5f,v->cfg.detectGain=v,"Visualization brightness only, independent of the actual motion magnification gain. Does not improve measurement accuracy.");
         slider("Detection hold / decay (seconds)",0,1.5f,cfg.detectHold,.05f,v->cfg.detectHold=v,"Half-life of luminous motion fringes. Zero shows instantaneous motion; longer hold creates trails and may conceal precise timing.");
         slider("Edge selectivity (luma gradient)",.5f,40,cfg.detectEdgeFloor,.5f,v->cfg.detectEdgeFloor=v,"Lower shows weakly textured areas, but increases false positives. Higher limits coloured detection to high-contrast edges.");
         slider("Overlay strength (%)",0,100,cfg.detectOpacity*100,1,v->cfg.detectOpacity=v/100,"How strongly the colour-coded signal is mixed into the source image.");
         slider("Background darkening (%)",0,100,cfg.detectBaseDim*100,1,v->cfg.detectBaseDim=v/100,"Darkens the source view for bright contours, similar to the reference example. Motion Glow always uses black.");
-        controls.addView(label("Detection views are visual interpretations, not calibrated displacement measurements. Compare against Aligned original and inspect frequency and fit diagnostics.",12));
-        controls.addView(label("MEMAD: moving-average differencing. Based on Voss (2022): attenuated RGB image + amplified difference from preceding frames. Separate from phase magnification; physical displacement is NOT directly estimated.",12));
+        target().addView(label("Detection views are visual interpretations, not calibrated displacement measurements. Compare against Aligned original and inspect frequency and fit diagnostics.",12));
+        section("05  Temporal RGB / MEMAD","Independent channel amplification and difference history",false);
+        target().addView(label("MEMAD: moving-average differencing. Based on Voss (2022): attenuated RGB image + amplified difference from preceding frames. Separate from phase magnification; physical displacement is NOT directly estimated.",12));
         slider("MEMAD motion amplification",0,32,cfg.memadGain,.25f,v->cfg.memadGain=v,"Independent MEMAD gain α. Higher values highlight low-level temporal colour/luma changes, but amplify noise and clipping. Reference clip showed 4.27.");
         slider("MEMAD background attenuation",0,1,cfg.memadBackground,.01f,v->cfg.memadBackground=v,"Independent MEMAD background multiplier β. 0 = black, 1 = unchanged base. Reference clip showed 0.54.");
         slider("MEMAD history frames",1,12,cfg.memadWindow,1,v->cfg.memadWindow=(int)v,"Number of preceding frames in the moving average. This sets the temporal response along with actual sampling rate. Changing it clears the MEMAD history.");
         spinner("MEMAD channels",new String[]{"RGB — source paper","Luminance only (Y)","Chrominance only (colour residual)"},cfg.memadChannels,i->cfg.memadChannels=i);
-        controls.addView(label("MEMAD does not use phase frequency bands: the history window is its temporal filter. RGB is the published method; Y-only and chroma-only are diagnostic extensions. Temporal denoise, if enabled, precedes MEMAD.",12));
-        controls.addView(label("MOTION ISOLATION — Blacken the stationary scene. Temporal mask shows only changing pixels; adaptive background mode retains objects differing from the learned background. 'Intersection' requires BOTH. Use Mask view to see false positives.",12));
+        target().addView(label("MEMAD does not use phase frequency bands: the history window is its temporal filter. RGB is the published method; Y-only and chroma-only are diagnostic extensions. Temporal denoise, if enabled, precedes MEMAD.",12));
+        section("06  Motion isolation","Foreground masks, background learning, trails and threshold",false);
+        target().addView(label("MOTION ISOLATION — Blacken the stationary scene. Temporal mask shows only changing pixels; adaptive background mode retains objects differing from the learned background. 'Intersection' requires BOTH. Use Mask view to see false positives.",12));
         spinner("Motion-mask detection method",new String[]{"Temporal only — moving pixels","Adaptive background — foreground","Both / intersection — conservative"},cfg.isolationMethod,i->cfg.isolationMethod=i);
         slider("Motion-mask sensitivity threshold",1,35,cfg.isolationThreshold,.5f,v->cfg.isolationThreshold=v,"Post-stabilization luminance/chrominance change required before a pixel can appear. Lower detects weaker motion but also camera noise and misregistration.");
         slider("Mask softness / feather",.5f,40,cfg.isolationSoftness,.5f,v->cfg.isolationSoftness=v,"Alpha ramp above the threshold. Lower makes a hard motion-only cutout; higher blends faint movement in gradually.");
@@ -100,7 +271,8 @@ public class MainActivity extends ComponentActivity {
         slider("Minimum local support (pixels)",0,8,cfg.isolationSupport,1,v->cfg.isolationSupport=(int)v,"Suppress isolated detections by requiring neighbouring active pixels in a 3×3 area. Zero disables cleanup, useful for extremely fine vibration.");
         slider("Colour-motion sensitivity",0,2,cfg.isolationChroma,.05f,v->cfg.isolationChroma=v,"Relative weight of RGB chromatic changes versus luminance. Higher can reveal small colour changes but may increase low-light false positives.");
         slider("Motion mask opacity (%)",0,100,cfg.isolationOpacity*100,1,v->cfg.isolationOpacity=v/100,"Opacity of the motion region, all other pixels remain exactly black. Use 100% for full isolation.");
-        controls.addView(label("Processing: optional deblock → whole-frame rigid registration → temporal denoise → motion segmentation → isolated source / MEMAD / phase output. Neither black background nor a white mask proves physical motion; camera exposure shifts, moving shadows and parallax can also trigger detections.",12));
+        target().addView(label("Processing: optional deblock → whole-frame rigid registration → temporal denoise → motion segmentation → isolated source / MEMAD / phase output. Neither black background nor a white mask proves physical motion; camera exposure shifts, moving shadows and parallax can also trigger detections.",12));
+        section("07  Stabilisation & cleanup","Whole-frame registration, temporal denoising and deblock",false);
         toggle("Whole-frame rigid stabilization",cfg.stab,b->{cfg.stab=b;cfg.generation++;},"Global X/Y translation and rotation; fixed crop. No mesh, perspective change, or local displacement field.");
         slider("Crop per edge (%)",0,25,cfg.crop*100,1,v->{cfg.crop=v/100;cfg.generation++;},"Reserve border for the rigid transform. Larger margins tolerate greater shake, but reduce the field of view.");
         toggle("Temporal luma denoise",cfg.denoise,b->{cfg.denoise=b;cfg.generation++;},"After stabilization; motion-gated temporal IIR. Disable when testing the smallest signals.");
@@ -109,6 +281,7 @@ public class MainActivity extends ComponentActivity {
         slider("Deblock strength (%)",0,100,cfg.block*100,1,v->cfg.block=v/100,"Runs before alignment, on the original pixel grid. Off by default for raw camera imagery.");
         spinner("Deblock grid (pixels)",new String[]{"4","8","16","32"},Integer.numberOfTrailingZeros(cfg.grid)-2,i->{cfg.grid=4<<i;cfg.generation++;});
         slider("Deblock threshold",2,40,cfg.blockThreshold,1,v->cfg.blockThreshold=v,"Only small block-boundary differences are smoothed; genuine edges may be altered if they coincide with the grid.");
+        section("08  Phase amplification","Bands, spatial pyramids, smoothing and phase limits",false);
         toggle("Phase magnification",cfg.phase,b->{cfg.phase=b;cfg.generation++;},"Multiscale approximate Riesz phase, not a neural generator.");
         slider("Additional motion gain",0,100,cfg.gain,1,v->cfg.gain=v,"Adds amplified band-limited phase to the current phase. Requested factor is not a calibrated displacement multiplier.");
         slider("Low cutoff (Hz)",.05f,5,cfg.low,.05f,v->cfg.low=v,"Lower edge of the causal temporal band. Must stay below upper cutoff.");
@@ -143,7 +316,7 @@ public class MainActivity extends ComponentActivity {
     JSONObject currentProfile(String name)throws Exception{return Profiles.save(cfg,liveSize,name);}
     void applyProfile(JSONObject p)throws Exception{
         if(recording!=null)throw new IllegalStateException("Stop video export before changing profiles");
-        liveSize=Profiles.apply(p,cfg);buildControls();scroll.scrollTo(0,0);Toast.makeText(this,p.optString("name","Profile")+" loaded",Toast.LENGTH_SHORT).show();
+        liveSize=Profiles.apply(p,cfg);selectedShowcase=-1;activeProfileTitle=p.optString("name","Imported profile");showTab(activeTab);Toast.makeText(this,p.optString("name","Profile")+" loaded",Toast.LENGTH_SHORT).show();
     }
     void profileMenu(){
         new android.app.AlertDialog.Builder(this).setTitle("Settings profiles").setItems(new String[]{"Save named profile","Load named profile","Delete named profile","Export current profile (JSON)","Import profile (JSON)"},(d,i)->{
@@ -174,9 +347,25 @@ public class MainActivity extends ComponentActivity {
     TextView label(String s,int size){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(0xffe4e9ef);t.setPadding(0,dp(5),0,dp(5));return t;}
     void button(LinearLayout row,String s,Runnable action){Button b=new Button(this);b.setText(s);b.setAllCaps(false);b.setTextSize(11);row.addView(b,new LinearLayout.LayoutParams(0,-2,1));b.setOnClickListener(v->action.run());}
     void info(String text){new android.app.AlertDialog.Builder(this).setMessage(text).setPositiveButton("OK",null).show();}
-    void toggle(String name,boolean initial,BoolSetter setter,String help){LinearLayout r=new LinearLayout(this);Switch t=new Switch(this);t.setText(name);t.setTextColor(0xffe4e9ef);t.setChecked(initial);r.addView(t,new LinearLayout.LayoutParams(0,-2,1));Button q=new Button(this);q.setText("?");r.addView(q,new LinearLayout.LayoutParams(dp(48),-2));q.setOnClickListener(v->info(help));t.setOnCheckedChangeListener((v,b)->setter.set(b));controls.addView(r);}
-    void slider(String name,float min,float max,float initial,float step,FloatSetter setter,String help){LinearLayout r=new LinearLayout(this);TextView t=label(name+": "+String.format(Locale.US,"%.2f",initial),14);r.addView(t,new LinearLayout.LayoutParams(0,-2,1));Button q=new Button(this);q.setText("?");r.addView(q,new LinearLayout.LayoutParams(dp(48),dp(42)));q.setOnClickListener(v->info(help));controls.addView(r);SeekBar b=new SeekBar(this);b.setMax(Math.round((max-min)/step));b.setProgress(Math.round((initial-min)/step));b.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onProgressChanged(SeekBar x,int p,boolean user){float v=min+p*step;t.setText(name+": "+String.format(Locale.US,"%.2f",v));if(user)setter.set(v);}public void onStartTrackingTouch(SeekBar x){}public void onStopTrackingTouch(SeekBar x){}});controls.addView(b);}
-    void spinner(String name,String[] options,int initial,java.util.function.IntConsumer selected){controls.addView(label(name,14));Spinner s=new Spinner(this);ArrayAdapter<String> a=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,options);s.setAdapter(a);s.setSelection(initial);s.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onItemSelected(AdapterView<?> p,View v,int pos,long id){selected.accept(pos);}public void onNothingSelected(AdapterView<?> p){}});controls.addView(s);}
+    void toggle(String name,boolean initial,BoolSetter setter,String help){LinearLayout r=new LinearLayout(this);Switch t=new Switch(this);t.setText(name);t.setTextColor(0xffe4e9ef);t.setChecked(initial);r.addView(t,new LinearLayout.LayoutParams(0,-2,1));Button q=new Button(this);q.setText("?");r.addView(q,new LinearLayout.LayoutParams(dp(48),-2));q.setOnClickListener(v->info(help));t.setOnCheckedChangeListener((v,b)->{setter.set(b);markModified();});target().addView(r);}
+    void slider(String name,float min,float max,float initial,float step,FloatSetter setter,String help){LinearLayout r=new LinearLayout(this);TextView t=label(name+": "+String.format(Locale.US,"%.2f",initial),14);r.addView(t,new LinearLayout.LayoutParams(0,-2,1));Button q=new Button(this);q.setText("?");r.addView(q,new LinearLayout.LayoutParams(dp(48),dp(42)));q.setOnClickListener(v->info(help));target().addView(r);SeekBar b=new SeekBar(this);b.setMax(Math.round((max-min)/step));b.setProgress(Math.round((initial-min)/step));b.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onProgressChanged(SeekBar x,int p,boolean user){float v=min+p*step;t.setText(name+": "+String.format(Locale.US,"%.2f",v));if(user){setter.set(v);markModified();}}public void onStartTrackingTouch(SeekBar x){}public void onStopTrackingTouch(SeekBar x){}});target().addView(b);}
+    void spinner(String name,String[] options,int initial,java.util.function.IntConsumer selected){
+        target().addView(label(name,14));
+        Spinner s=new Spinner(this);
+        ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,options);
+        s.setAdapter(adapter);s.setSelection(initial);
+        s.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
+            boolean first=true;
+            public void onItemSelected(AdapterView<?> p,View v,int pos,long id){
+                // Android dispatches an initial selection when attaching a spinner.
+                // It must NOT overwrite a just-loaded preset or mark it as custom.
+                if(first){first=false;return;}
+                selected.accept(pos);markModified();
+            }
+            public void onNothingSelected(AdapterView<?> p){}
+        });
+        target().addView(s);
+    }
     void startCamera(){if(!initialized)return;if(checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.CAMERA},10);return;}
         stopRecording();fileMode=false;int token=++source;latest.set(null);cfg.generation++;diagnostics.setText("Starting camera…");
         com.google.common.util.concurrent.ListenableFuture<ProcessCameraProvider> future=ProcessCameraProvider.getInstance(this);
