@@ -24,7 +24,7 @@ final class MotionIsolation {
     float[] backgroundY,previousY,backgroundRgb,previousRgb,mask,raw;
     final int[] histogram=new int[129];
     double totalAge=0;
-    void reset(){width=height=-1;active=frames=0;totalAge=0;backgroundY=previousY=backgroundRgb=previousRgb=mask=raw=null;}
+    void reset(){width=height=-1;active=frames=0;totalAge=0;backgroundY=previousY=backgroundRgb=previousRgb=mask=raw=null;visited=queue=null;}
     static float clip(float x,float lo,float hi){return Math.max(lo,Math.min(hi,x));}
     static int u(byte x){return x&255;}
     static int byteClip(float x){return (int)(clip(x,0,255)+.5f);}
@@ -102,6 +102,62 @@ final class MotionIsolation {
         }
         frames++;totalAge+=dt;
         return active;
+    }
+    int[] visited,queue;
+    /**
+     * Optional 4-connected postprocessing of the CURRENT temporal matte.
+     * Removes small isolated foreground islands, then fills enclosed small holes.
+     * Zero limits disable the corresponding operation; does not alter the
+     * background model itself. These operations are intentionally CPU-side.
+     */
+    int refine(int minArea,int maxHoleArea){
+        if(mask==null)return 0;
+        if(minArea<0||maxHoleArea<0||minArea>4096||maxHoleArea>4096)
+            throw new IllegalArgumentException("Mask cleanup limits");
+        int n=mask.length;
+        if((minArea<=1&&maxHoleArea==0)||n==0)return active;
+        if(visited==null||visited.length!=n){visited=new int[n];queue=new int[n];}
+        java.util.Arrays.fill(visited,0);
+        if(minArea>1){
+            for(int start=0;start<n;start++){
+                if(visited[start]!=0||mask[start]<=.10f)continue;
+                int head=0,tail=0;queue[tail++]=start;visited[start]=1;
+                while(head<tail){
+                    int index=queue[head++],x=index%width,y=index/width;
+                    if(x>0)tail=addNeighbor(index-1,1,true,tail);
+                    if(x+1<width)tail=addNeighbor(index+1,1,true,tail);
+                    if(y>0)tail=addNeighbor(index-width,1,true,tail);
+                    if(y+1<height)tail=addNeighbor(index+width,1,true,tail);
+                }
+                if(tail<minArea)for(int k=0;k<tail;k++)mask[queue[k]]=0;
+            }
+        }
+        if(maxHoleArea>0){
+            java.util.Arrays.fill(visited,0);
+            for(int start=0;start<n;start++){
+                if(visited[start]!=0||mask[start]>.10f)continue;
+                int head=0,tail=0;boolean border=false;
+                queue[tail++]=start;visited[start]=2;
+                while(head<tail){
+                    int index=queue[head++],x=index%width,y=index/width;
+                    if(x==0||x==width-1||y==0||y==height-1)border=true;
+                    if(x>0)tail=addNeighbor(index-1,2,false,tail);
+                    if(x+1<width)tail=addNeighbor(index+1,2,false,tail);
+                    if(y>0)tail=addNeighbor(index-width,2,false,tail);
+                    if(y+1<height)tail=addNeighbor(index+width,2,false,tail);
+                }
+                if(!border&&tail<=maxHoleArea)for(int k=0;k<tail;k++)mask[queue[k]]=1;
+            }
+        }
+        active=0;
+        for(float v:mask)if(v>.10f)active++;
+        return active;
+    }
+    private int addNeighbor(int index,int marker,boolean foreground,int tail){
+        if(visited[index]==0&&(mask[index]>.10f)==foreground){
+            visited[index]=marker;queue[tail++]=index;
+        }
+        return tail;
     }
     /** Only active mask pixels survive. The matte is always exact RGB black outside. */
     void composite(byte[] rgba,int mode,float strength){

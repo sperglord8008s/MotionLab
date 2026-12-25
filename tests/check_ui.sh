@@ -62,7 +62,12 @@ for text in 'SHOWCASE' 'ALL CONTROLS' 'CAPTURE' 'buildExpertControls' \
   'Record / Stop' 'Flip camera' '480p / 720p' \
   'Whole-frame rigid stabilization' 'Temporal luma denoise' \
   'QUICK TUNE' 'Search all 41 settings' 'buildQuickTune' 'filterExpertSections' \
-  'lastShowcase' 'brandIcon' 'Reapply look'; do
+  'lastShowcase' 'brandIcon' 'Reapply look' \
+  'Eulerian channel selection' 'Eulerian lower frequency (Hz)' \
+  'Eulerian upper frequency (Hz)' 'Eulerian luminance gain (Y)' \
+  'Eulerian blue-difference gain (U)' 'Eulerian red-difference gain (V)' \
+  'Remove motion specks below (pixels)' 'Fill enclosed mask holes up to (pixels)' \
+  'Eulerian colour isolated on black' '09  Eulerian colour bandpass'; do
   grep -Fq "$text" "$main" || { echo "Missing UI feature $text" >&2; exit 1; }
 done
 grep -Fq 'static final String[] NAMES' "$profiles"

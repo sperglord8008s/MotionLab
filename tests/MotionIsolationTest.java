@@ -56,6 +56,18 @@ public final class MotionIsolationTest {
         byte[] mask=picture(80);detector.composite(mask,MotionIsolation.MASK,1);
         check(pixel(mask,0,0)==0&&pixel(mask,6,6)>0,"diagnostic mask renders only the active region");
 
+        detector.reset();testDetect(detector,picture(80),y(80),MotionIsolation.TEMPORAL,0,.033,0);
+        for(int py=4;py<9;py++)for(int px=4;px<9;px++)detector.mask[py*W+px]=1;
+        detector.mask[6*W+6]=0; // one enclosed hole
+        detector.mask[2*W+2]=1; // separate single pixel false-positive
+        int active=detector.refine(3,2);
+        check(detector.mask[2*W+2]==0,"component cleanup removes one-pixel island");
+        check(detector.mask[6*W+6]==1,"hole cleanup fills a small enclosed gap");
+        check(active==25,"cleanup preserves 5x5 subject without extraneous pixels");
+        detector.reset();testDetect(detector,picture(80),y(80),MotionIsolation.TEMPORAL,0,.033,0);
+        detector.mask[0]=0;detector.mask[1]=1;detector.mask[W+1]=1;
+        detector.refine(0,5);
+        check(detector.mask[0]==0,"border-connected background is never filled");
         boolean invalid=false;
         try{detector.detect(new byte[8],new float[2],W,H,.03,0,6,8,20,0,0,.4f);}
         catch(IllegalArgumentException e){invalid=true;}

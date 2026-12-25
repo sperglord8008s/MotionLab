@@ -40,10 +40,10 @@ final class ShowcaseCatalog {
             "Emphasise tiny mechanical oscillations and show only regions admitted by the motion mask.",
             "MICRO MOTION","Needs steady lighting and high effective frame rate; inspect the mask.",
             18,14,-1,-1,-1,4),
-        new Item("Colour Pulse","CHROMINANCE ONLY",
-            "Suppress ordinary brightness changes and amplify temporal red/green/blue differences.",
-            "COLOUR","Auto white balance and lighting shifts can generate false colour.",
-            13,9,-1,-1,-1,-1),
+        new Item("Colour Pulse","BAND-LIMITED CHROMINANCE",
+            "True Eulerian temporal filtering of red/blue colour differences, independent of brightness.",
+            "COLOUR","Camera auto-exposure, white balance or light flicker can create false colour changes.",
+            19,15,-1,-1,-1,-1),
         new Item("MEMAD Classic","ORIGINAL-STYLE RGB",
             "Simple full-frame moving-average differencing with the reference-style amplification controls.",
             "REFERENCE","Bright edges can be caused by camera shake or sensor noise.",
@@ -51,7 +51,11 @@ final class ShowcaseCatalog {
         new Item("Structural Scan","LOW-FREQUENCY DETAIL",
             "Long-period phase magnification for slow deflection, building movement and flexure.",
             "INSPECTION","Slow signals require longer stable captures; not calibrated engineering data.",
-            2,0,-1,-1,-1,-1)
+            2,0,-1,-1,-1,-1),
+        new Item("Spectral Isolation","EULERIAN ON BLACK",
+            "Reveal band-limited RGB/luma changes only inside detected moving regions.",
+            "COLOUR + MOTION","The mask may omit subtle motion or light up shadows and camera shake.",
+            21,17,-1,-1,-1,5)
     };
 
     static Item get(int index){if(index<0||index>=ITEMS.length)throw new IllegalArgumentException("Unknown showcase item");return ITEMS[index];}
@@ -72,6 +76,9 @@ final class ShowcaseCatalog {
             case 12:return "MEMAD motion isolation";
             case 13:return "Motion mask";
             case 14:return "Phase motion isolation";
+            case 15:return "Eulerian colour bandpass";
+            case 16:return "Eulerian signed colour residual";
+            case 17:return "Eulerian colour motion isolation";
             default:return "Custom display";
         }
     }

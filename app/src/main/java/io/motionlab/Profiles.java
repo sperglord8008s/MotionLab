@@ -7,7 +7,8 @@ import java.lang.reflect.Modifier;
 final class Profiles {
     static final String[] NAMES={"General / balanced","Machinery / rotating (slow)","Structural / deflection","Structural / vibration","Fine mechanical vibration","Biological / pulse","Biological / respiration","Airflow / flexible material","Tripod / maximum sensitivity","Handheld / robust","Motion Chroma / mechanical","Edge Vision / illustration","MEMAD / reference look","MEMAD / chrominance only",
 "Motion-only / MEMAD on black","Motion-only / natural on black",
-"Adaptive foreground / matte","Motion mask / diagnostics","Motion-only / phase amplified"};
+"Adaptive foreground / matte","Motion mask / diagnostics","Motion-only / phase amplified",
+"Eulerian / colour pulse","Eulerian / slow colour changes","Eulerian / colour motion on black"};
     // gain, low Hz, high Hz, noise, denoise, limit, levels, long edge; stabilization, smoothing
     static final float[][] VALUES={
         {12,.3f,4,3,.20f,1,3,480,1,1},
@@ -28,7 +29,10 @@ final class Profiles {
         {0,.3f,4,3,.10f,1,3,480,1,1},
         {0,.3f,4,3,.10f,1,3,480,1,1},
         {0,.3f,4,3,.10f,1,3,480,1,1},
-        {16,.3f,4,2,.08f,.9f,4,480,1,1}
+        {16,.3f,4,2,.08f,.9f,4,480,1,1},
+        {0,.7f,2.5f,2,0,1,3,480,1,1},
+        {0,.10f,.7f,2,0,1,3,480,1,1},
+        {0,.4f,5,2,0,1,3,480,1,1}
     };
     static final String[] NOTES={
         "General exploratory use.",
@@ -49,7 +53,10 @@ final class Profiles {
         "Show moving subject pixels in their original colours, all stationary pixels black. Best for clean observation of moving objects.",
         "Show everything differing from a slowly learned background, including objects that later stop moving. Distinct from moving-only detection.",
         "White on black shows exactly what the segmentation considers active. Use to tune threshold, registration, light-shift rejection and speckle cleanup.",
-        "Run phase magnification first, then reveal only regions in the independently determined temporal motion mask. Best with steady lighting and tripod."
+        "Run phase magnification first, then reveal only regions in the independently determined temporal motion mask. Best with steady lighting and tripod.",
+        "True causal temporal colour bandpass in YUV, with 0.7–2.5 Hz colour-only gain. Not a medical pulse monitor.",
+        "A longer-term 0.10–0.7 Hz chrominance band for slow changes; requires a stable camera and longer capture.",
+        "Band-limited colour and subtle luma changes, then independently isolated moving regions on black. Small components and holes are optionally cleaned."
     };
     static JSONObject save(Engine.Config c,int size,String name)throws Exception{
         JSONObject j=new JSONObject();j.put("schema",1);j.put("name",name);j.put("liveSize",size);
@@ -64,13 +71,22 @@ final class Profiles {
         if(index==11){c.view=8;c.phase=false;c.detectGain=9;c.detectOpacity=.95f;c.detectBaseDim=.55f;c.detectEdgeFloor=5;}
         if(index==12){c.view=9;c.phase=false;c.denoise=false;c.memadGain=4.27f;c.memadBackground=.54f;c.memadWindow=5;c.memadChannels=0;}
         if(index==13){c.view=9;c.phase=false;c.denoise=false;c.memadGain=8;c.memadBackground=.75f;c.memadWindow=5;c.memadChannels=2;}
-        if(index>=14){
+        if(index>=14&&index<19){
             c.view=index==14?12:index==15?11:index==16?11:index==17?13:14;
             c.isolationMethod=index==16?1:0;c.isolationHold=index==17?0:.16f;
             c.isolationThreshold=index==18?5:7;c.isolationSoftness=10;
             c.isolationSupport=index==18?0:2;c.isolationOpacity=1;
             c.memadGain=6;c.memadBackground=0;
             c.phase=index==18;
+        }
+        if(index>=19){
+            c.view=index==21?17:15;c.phase=false;c.denoise=false;
+            c.eulerChannels=index==21?2:0;c.eulerLow=index==19?.7f:index==20?.1f:.4f;
+            c.eulerHigh=index==19?2.5f:index==20?.7f:5f;
+            c.eulerY=index==21?2:0;c.eulerU=index==21?12:14;c.eulerV=index==21?12:14;
+            c.eulerNoiseGate=.8f;c.eulerSpatialSmooth=true;
+            if(index==21){c.isolationMethod=0;c.isolationThreshold=5;c.isolationSupport=1;
+                c.isolationMinArea=4;c.isolationHoleArea=9;c.isolationHold=.12f;}
         }
         JSONObject j=save(c,(int)p[7],NAMES[index]);j.put("note",NOTES[index]);return j;
     }
@@ -81,10 +97,10 @@ final class Profiles {
     static int apply(JSONObject j,Engine.Config dest)throws Exception{
         if(j.getInt("schema")!=1)throw new IllegalArgumentException("Unknown profile schema");
         Engine.Config c=new Engine.Config();
-        for(String k:new String[]{"stab","denoise","phase","reliability","smooth","mono"}){Field f=Engine.Config.class.getDeclaredField(k);if(j.has(k))f.setBoolean(c,j.getBoolean(k));}
+        for(String k:new String[]{"stab","denoise","phase","reliability","smooth","mono","eulerSpatialSmooth"}){Field f=Engine.Config.class.getDeclaredField(k);if(j.has(k))f.setBoolean(c,j.getBoolean(k));}
         c.gain=(float)number(j,"gain",c.gain,0,100);c.low=(float)number(j,"low",c.low,.05,5);c.high=(float)number(j,"high",c.high,.1,25);
         c.noise=(float)number(j,"noise",c.noise,.5,20);c.dn=(float)number(j,"dn",c.dn,0,1);c.block=(float)number(j,"block",c.block,0,1);c.blockThreshold=(float)number(j,"blockThreshold",c.blockThreshold,2,40);c.phaseLimit=(float)number(j,"phaseLimit",c.phaseLimit,.1,3);c.crop=(float)number(j,"crop",c.crop,0,.25);
-        c.grid=integer(j,"grid",c.grid,4,32);c.levels=integer(j,"levels",c.levels,1,6);c.view=integer(j,"view",c.view,0,14);c.threads=integer(j,"threads",c.threads,1,16);c.backend=integer(j,"backend",c.backend,0,1);c.registrationSize=integer(j,"registrationSize",c.registrationSize,120,640);c.registrationIterations=integer(j,"registrationIterations",c.registrationIterations,5,60);
+        c.grid=integer(j,"grid",c.grid,4,32);c.levels=integer(j,"levels",c.levels,1,6);c.view=integer(j,"view",c.view,0,17);c.threads=integer(j,"threads",c.threads,1,16);c.backend=integer(j,"backend",c.backend,0,1);c.registrationSize=integer(j,"registrationSize",c.registrationSize,120,640);c.registrationIterations=integer(j,"registrationIterations",c.registrationIterations,5,60);
         c.isolationThreshold=(float)number(j,"isolationThreshold",c.isolationThreshold,1,35);
         c.isolationSoftness=(float)number(j,"isolationSoftness",c.isolationSoftness,.5,40);
         c.isolationLearnSeconds=(float)number(j,"isolationLearnSeconds",c.isolationLearnSeconds,.5,90);
@@ -93,6 +109,15 @@ final class Profiles {
         c.isolationOpacity=(float)number(j,"isolationOpacity",c.isolationOpacity,0,1);
         c.isolationMethod=integer(j,"isolationMethod",c.isolationMethod,0,2);
         c.isolationSupport=integer(j,"isolationSupport",c.isolationSupport,0,8);
+        c.isolationMinArea=integer(j,"isolationMinArea",c.isolationMinArea,0,200);
+        c.isolationHoleArea=integer(j,"isolationHoleArea",c.isolationHoleArea,0,200);
+        c.eulerLow=(float)number(j,"eulerLow",c.eulerLow,.05,5);
+        c.eulerHigh=(float)number(j,"eulerHigh",c.eulerHigh,.1,25);
+        c.eulerY=(float)number(j,"eulerY",c.eulerY,0,32);
+        c.eulerU=(float)number(j,"eulerU",c.eulerU,0,32);
+        c.eulerV=(float)number(j,"eulerV",c.eulerV,0,32);
+        c.eulerNoiseGate=(float)number(j,"eulerNoiseGate",c.eulerNoiseGate,0,10);
+        c.eulerChannels=integer(j,"eulerChannels",c.eulerChannels,0,2);
         c.memadGain=(float)number(j,"memadGain",c.memadGain,0,32);
         c.memadBackground=(float)number(j,"memadBackground",c.memadBackground,0,1);
         c.memadWindow=integer(j,"memadWindow",c.memadWindow,1,12);
@@ -106,7 +131,8 @@ final class Profiles {
         int size=integer(j,"liveSize",480,0,720);
         if(c.grid!=4&&c.grid!=8&&c.grid!=16&&c.grid!=32)throw new IllegalArgumentException("Invalid grid");
         if(size!=0&&size!=240&&size!=360&&size!=480&&size!=720)throw new IllegalArgumentException("Invalid resolution");
-        if(c.low>=c.high)throw new IllegalArgumentException("Frequency range must have low < high");
+        if(c.low>=c.high||c.eulerLow>=c.eulerHigh)
+            throw new IllegalArgumentException("Phase and Eulerian frequency ranges need low < high");
         for(Field field:Engine.Config.class.getDeclaredFields()){if(allowed(field))field.set(dest,field.get(c));}
         dest.generation++;return size;
     }

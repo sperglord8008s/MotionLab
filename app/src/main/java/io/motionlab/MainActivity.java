@@ -64,7 +64,7 @@ public class MainActivity extends ComponentActivity {
         masthead.addView(brandIcon,new LinearLayout.LayoutParams(dp(42),dp(42)));
         LinearLayout brandCopy=new LinearLayout(this);brandCopy.setPadding(dp(8),0,0,0);
         brandCopy.setOrientation(LinearLayout.VERTICAL);masthead.addView(brandCopy,new LinearLayout.LayoutParams(0,-2,1));
-        TextView title=label("MotionLab  ·  v0.2.6",19);title.setTypeface(null,Typeface.BOLD);
+        TextView title=label("MotionLab  ·  v0.2.7",19);title.setTypeface(null,Typeface.BOLD);
         title.setTextColor(0xfff3f9fc);brandCopy.addView(title);
         TextView strap=label("Motion  /  Colour  /  Isolation",11);strap.setTextColor(0xff8fe4dc);brandCopy.addView(strap);
         TextView about=label("ⓘ",25);about.setContentDescription("About and licenses");
@@ -168,7 +168,13 @@ public class MainActivity extends ComponentActivity {
         heading.setTypeface(null,Typeface.BOLD);heading.setTextColor(0xff9cece1);group.addView(heading);
         group.addView(label("These are shortcuts to the same engine values in All Controls. Every other parameter stays available.",12));
         LinearLayout saved=activeGroup;activeGroup=group;
-        if(cfg.view==11||cfg.view==12||cfg.view==13||cfg.view==14){
+        if(cfg.view>=15&&cfg.view<=17){
+            slider("Eulerian colour frequency (low Hz)",.05f,5,cfg.eulerLow,.05f,v->cfg.eulerLow=v,"Bandpass lower cutoff.");
+            slider("Eulerian colour frequency (high Hz)",.1f,25,cfg.eulerHigh,.1f,v->cfg.eulerHigh=v,"Bandpass upper cutoff, subject to frame rate.");
+            slider("Eulerian U / blue colour gain",0,32,cfg.eulerU,.25f,v->cfg.eulerU=v,"Increase filtered blue-difference sensitivity.");
+            slider("Eulerian V / red colour gain",0,32,cfg.eulerV,.25f,v->cfg.eulerV=v,"Increase filtered red-difference sensitivity.");
+            if(cfg.view==17)slider("Motion isolation threshold",1,35,cfg.isolationThreshold,.5f,v->cfg.isolationThreshold=v,"Lower exposes weaker changes, but more noise.");
+        }else if(cfg.view==11||cfg.view==12||cfg.view==13||cfg.view==14){
             slider("Isolation threshold",1,35,cfg.isolationThreshold,.5f,v->cfg.isolationThreshold=v,"Controls sensitivity of the motion mask; smaller values detect more noise as well as more subtle movement.");
             slider("Motion persistence (seconds)",0,2,cfg.isolationHold,.05f,v->cfg.isolationHold=v,"Peak hold decays over time. Zero shows only current activity.");
             if(cfg.view==12)slider("MEMAD motion amplification",0,32,cfg.memadGain,.25f,v->cfg.memadGain=v,"Boost RGB temporal differences inside the motion mask.");
@@ -189,7 +195,7 @@ public class MainActivity extends ComponentActivity {
         activeGroup=saved;
         LinearLayout actions=new LinearLayout(this);group.addView(actions);
         button(actions,"All expert settings",()->{
-            showTab(1);int focus=cfg.view>=11?5:cfg.view==9||cfg.view==10?4:cfg.view>=5?3:7;
+            showTab(1);int focus=cfg.view>=15?8:cfg.view>=11?5:cfg.view==9||cfg.view==10?4:cfg.view>=5?3:7;
             focusExpertSection(focus);
         });
         button(actions,"Save these settings",this::profileMenu);
@@ -227,10 +233,10 @@ public class MainActivity extends ComponentActivity {
         TextView heading=label("Choose a look",21);heading.setTextColor(0xfff5f8ff);controls.addView(heading);
         controls.addView(label("Apply a complete processing profile in one tap. Preview remains live. No expert settings are locked or hidden.",13));
         LinearLayout row=new LinearLayout(this);controls.addView(row);
-        button(row,"All 19 original presets",this::choosePreset);
+        button(row,"All 22 technical presets",this::choosePreset);
         button(row,"Saved profiles",this::profileMenu);
         buildQuickTune();
-        final int[] hues={0xff79e5ce,0xffe992c4,0xfff8bc73,0xff7faafa,0xffb9a6ed,0xffcce37b,0xffe6a680};
+        final int[] hues={0xff79e5ce,0xffe992c4,0xfff8bc73,0xff7faafa,0xffb9a6ed,0xffcce37b,0xffe6a680,0xffe85d9d};
         for(int i=0;i<ShowcaseCatalog.ITEMS.length;i++){
             final int chosen=i;ShowcaseCatalog.Item item=ShowcaseCatalog.get(i);
             LinearLayout card=new LinearLayout(this);card.setOrientation(LinearLayout.VERTICAL);
@@ -269,7 +275,7 @@ public class MainActivity extends ComponentActivity {
             selectedShowcase=index;lastShowcase=index;activeProfileTitle=item.title;
             showTab(fineTune?1:activeTab);
             if(fineTune){
-                int focus=item.view==5||item.view==7?3:
+                int focus=item.view>=15?8:item.view==5||item.view==7?3:
                           item.view==9?4:
                           item.view==12?5:7;
                 focusExpertSection(focus);
@@ -337,7 +343,10 @@ public class MainActivity extends ComponentActivity {
 "Motion-only / original — black background",
 "Motion-only / MEMAD enhanced — black background",
 "Motion segmentation / white mask",
-"Motion-only / phase amplified — black background"},cfg.view,i->cfg.view=i);
+"Motion-only / phase amplified — black background",
+"Eulerian colour — frequency-selective YUV",
+"Eulerian signed colour residual (grey = zero)",
+"Eulerian colour isolated on black"},cfg.view,i->cfg.view=i);
         spinner("Live processing long edge (px)",new String[]{"240 — speed","360 — balanced","480 — detail","720 — high detail","Native — slow"},sizeIndex(liveSize),i->{liveSize=new int[]{240,360,480,720,0}[i];});
         section("04  Motion visualisation","Chroma fringes, heatmaps, glow and edge detection",false);
         target().addView(label("Motion Chroma uses the amplified-minus-stabilized luminance residual. Warm/cool colours mean brighter/darker fringe, NOT a physical motion direction. Edge Vision is a stylistic edge filter that also lights up static details.",12));
@@ -363,6 +372,8 @@ public class MainActivity extends ComponentActivity {
         slider("Background learning time (seconds)",.5f,90,cfg.isolationLearnSeconds,.5f,v->cfg.isolationLearnSeconds=v,"How quickly the adaptive background learns stationary pixels. For a subject that stops, use Temporal detection to make it disappear; adaptive foreground can remain visible.");
         slider("Motion trail half-life (seconds)",0,2,cfg.isolationHold,.05f,v->cfg.isolationHold=v,"How long an already detected pixel remains visible. Set zero for strict instantaneous changes; greater values leave short bright motion trails.");
         slider("Minimum local support (pixels)",0,8,cfg.isolationSupport,1,v->cfg.isolationSupport=(int)v,"Suppress isolated detections by requiring neighbouring active pixels in a 3×3 area. Zero disables cleanup, useful for extremely fine vibration.");
+        slider("Remove motion specks below (pixels)",0,200,cfg.isolationMinArea,1,v->cfg.isolationMinArea=(int)v,"After detection, erase connected motion islands smaller than this many pixels. Zero disables; high settings can hide genuine micro-motion.");
+        slider("Fill enclosed mask holes up to (pixels)",0,200,cfg.isolationHoleArea,1,v->cfg.isolationHoleArea=(int)v,"Optionally fill small holes inside detected movement. Works on the mask, not the original video, and preserves black background outside.");
         slider("Colour-motion sensitivity",0,2,cfg.isolationChroma,.05f,v->cfg.isolationChroma=v,"Relative weight of RGB chromatic changes versus luminance. Higher can reveal small colour changes but may increase low-light false positives.");
         slider("Motion mask opacity (%)",0,100,cfg.isolationOpacity*100,1,v->cfg.isolationOpacity=v/100,"Opacity of the motion region, all other pixels remain exactly black. Use 100% for full isolation.");
         target().addView(label("Processing: optional deblock → whole-frame rigid registration → temporal denoise → motion segmentation → isolated source / MEMAD / phase output. Neither black background nor a white mask proves physical motion; camera exposure shifts, moving shadows and parallax can also trigger detections.",12));
@@ -385,6 +396,17 @@ public class MainActivity extends ComponentActivity {
         toggle("Phase reliability weighting",cfg.reliability,b->{cfg.reliability=b;cfg.generation++;},"Attenuates phase updates and output where local signal amplitude is near the noise floor.");
         toggle("Spatial phase smoothing",cfg.smooth,b->cfg.smooth=b,"Confidence-weighted 3×3 neighborhood. Can reduce isolated phase noise or blur motion boundaries.");
         toggle("Monochrome",cfg.mono,b->cfg.mono=b,"The processing engine modifies luminance, not chromatic motion.");
+        section("09  Eulerian colour bandpass","Temporal Y/U/V filtering, independent channel gains and colour noise suppression",false);
+        target().addView(label("TRUE EULERIAN COLOUR: independent causal band-limited temporal filter per pixel, in luma/chroma YUV. This is separate from MEMAD RGB differencing and from phase motion magnification.",12));
+        spinner("Eulerian channel selection",new String[]{"Chrominance only (U, V)","Luminance only (Y)","Mixed Y / U / V"},cfg.eulerChannels,i->cfg.eulerChannels=i);
+        slider("Eulerian lower frequency (Hz)",.05f,5,cfg.eulerLow,.05f,v->cfg.eulerLow=v,"Lower cutoff of the causal colour bandpass; slow changes take multiple seconds to develop.");
+        slider("Eulerian upper frequency (Hz)",.1f,25,cfg.eulerHigh,.1f,v->cfg.eulerHigh=v,"Upper cutoff is limited below the Nyquist frequency of accepted timestamps, not the advertised camera frame rate.");
+        slider("Eulerian luminance gain (Y)",0,32,cfg.eulerY,.25f,v->cfg.eulerY=v,"Amplifies band-limited brightness changes. Active in Y-only and mixed mode.");
+        slider("Eulerian blue-difference gain (U)",0,32,cfg.eulerU,.25f,v->cfg.eulerU=v,"Amplifies B−Y temporal colour variations, without amplifying average luminance.");
+        slider("Eulerian red-difference gain (V)",0,32,cfg.eulerV,.25f,v->cfg.eulerV=v,"Amplifies R−Y temporal colour variations. White balance changes can appear as colour pulses.");
+        slider("Eulerian noise gate (colour units)",0,10,cfg.eulerNoiseGate,.25f,v->cfg.eulerNoiseGate=v,"Remove weak temporal-band residual before amplification. Increase to suppress colour noise; it can eliminate genuine subtle signals.");
+        toggle("Spatial chroma residual smoothing",cfg.eulerSpatialSmooth,b->cfg.eulerSpatialSmooth=b,"Applies a 3×3 weighted smoothing kernel to the filtered difference only; it leaves the camera image unchanged.");
+        target().addView(label("The new Eulerian modes are display choices in section 03. The isolated variant uses your separate motion mask and its cleanup controls. For repeatable colour analysis, disable automatic exposure and white balance in the camera when available; the app does not yet expose those hardware locks.",12));
     }
     void showLicense(){
         new android.app.AlertDialog.Builder(this).setTitle("MotionLab — free and open source")
